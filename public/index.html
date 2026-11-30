@@ -155,6 +155,11 @@
          الحالية script-src 'self' بلا أي تعديل عليها) يُحمَّل ويُنفَّذ أولاً؛ هو من يحمّل app.js
          ديناميكياً فقط عند اجتياز الفحص، بدل وسم <script src="/js/app.js"> ثابت هنا كما كان —
          متصفح يفشل فحصاً حرجاً واحداً لا يُحمَّل له app.js إطلاقاً، فقط شاشة التحديث -->
+    <!-- ✅ fix/shop-bubble-frame-preview: دالة تطبيق إطار/زخرفة فقاعة واحدة مشتركة (راجع
+         bubble-frame-render.js) — تُستخدَم من دردشة الغرفة والدردشة العامة ومتجر الفقاعات
+         بالملف الشخصي/الإعدادات معاً، كلها بـapp.js. ملف خارجي صريح (لا inline) بلا أي تعديل
+         على CSP الحالية؛ تحميله دوماً (بصرف النظر عن بوابة browser-gate.js) بلا أي تكلفة تُذكَر -->
+    <script src="/js/bubble-frame-render.js"></script>
     <script src="/js/browser-gate.js"></script>
     <div id="game-container"></div>
     <script src="/js/register-sw.js"></script>

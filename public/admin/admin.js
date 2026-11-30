@@ -1238,7 +1238,7 @@ class AdminDashboard {
             c.innerHTML = data.items.map(it => `
                 <div class="stat-card ${it.isActive ? 'success' : 'danger'}" style="flex-direction:column;align-items:flex-start;">
                     <div style="width:100%;">
-                        <span class="${escapeHtml(it.cssClass)}" style="display:inline-block;padding:4px 10px;border-radius:12px;font-size:12px;font-weight:900;">${escapeHtml(it.name)}</span>
+                        <span class="${escapeHtml(it.cssClass)}" data-cosmetic-preview-id="${it._id}" style="display:inline-block;padding:4px 10px;border-radius:12px;font-size:12px;font-weight:900;">${escapeHtml(it.name)}</span>
                         <div class="text-muted small" style="margin-top:6px;">${typeLabel[it.type] || it.type} — ${sourceLabel[it.source] || it.source}${it.fanClubTierLevel ? ` (مستوى ${it.fanClubTierLevel}+)` : ''}</div>
                         ${it.durations && it.durations.length ? `<div class="text-muted small">${it.durations.map(d => `${d.days} يوم: ${d.price} كوينز`).join(' · ')}</div>` : ''}
                     </div>
@@ -1248,6 +1248,15 @@ class AdminDashboard {
                     </div>
                 </div>
             `).join('');
+
+            // 🛡️ fix/shop-bubble-frame-preview: نفس applyBubbleFrameStyle التي يستخدمها app.js
+            // (bubble-frame-render.js) — لا نسخة ثانية؛ عنصر بلا frame.url فعلي (الغالبية) يبقى
+            // بصنفه CSS فقط كما كان
+            data.items.forEach((it) => {
+                if (!it.frame?.url) return;
+                const previewEl = c.querySelector(`[data-cosmetic-preview-id="${it._id}"]`);
+                if (previewEl) applyBubbleFrameStyle(previewEl, it);
+            });
 
             c.querySelectorAll('[data-edit]').forEach(btn => btn.addEventListener('click', () => {
                 const item = data.items.find(it => it._id === btn.dataset.edit);
