@@ -2628,15 +2628,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 ${levelBadge}${isHostMsg ? '<i class="fas fa-crown room-chat-host-badge" title="المضيف"></i>' : ''}<span class="room-chat-msg-name ${isTopSupporterSender ? 'vip' : ''}"${nameStyle}>${safeName}</span><span class="room-chat-msg-text">${safeContent}</span>
             </p>
         `;
-        // 🛡️ feat/bubble-frames: بعد innerHTML أعلاه تحديداً، لا قبله — applyRoomChatBubbleFrame
-        // تُلحِق عنصر <img> الزخرفة كابن أخير بـel، وinnerHTML= يُفرِّغ كل أبناء العنصر عند
-        // تنفيذه؛ استدعاؤها قبل هذا السطر كان يمحو الزخرفة فوراً بلا أي أثر ظاهر (bug اكتُشف
-        // بالتحقّق اليدوي — راجع التقرير). bubbleClass المحلول أعلاه بالضبط هو مفتاح البحث —
-        // فقاعة بلا frame مُسجَّل بالخريطة (الغالبية) أو لم يَثبت تحميل صورتها بعد تستمر بمسارها
-        // الحالي (CSS فقط عبر الصنف أعلاه) بلا أي تغيير
+        // 🛡️ feat/bubble-frames: بعد innerHTML أعلاه تحديداً، لا قبله — applyBubbleFrameStyle
+        // (bubble-frame-render.js) تُلحِق عنصر <img> الزخرفة كابن أخير بـel، وinnerHTML= يُفرِّغ
+        // كل أبناء العنصر عند تنفيذه؛ استدعاؤها قبل هذا السطر كان يمحو الزخرفة فوراً بلا أي أثر
+        // ظاهر (bug اكتُشف بالتحقّق اليدوي — راجع التقرير). bubbleClass المحلول أعلاه بالضبط هو
+        // مفتاح البحث — فقاعة بلا frame مُسجَّل بالخريطة (الغالبية) أو لم يَثبت تحميل صورتها بعد
+        // تستمر بمسارها الحالي (CSS فقط عبر الصنف أعلاه) بلا أي تغيير
         const bubbleFrameCfg = roomChatBubbleFrameConfigs.get(bubbleClass);
         if (bubbleFrameCfg && roomChatBubbleFrameReady.get(bubbleClass) === true) {
-            applyRoomChatBubbleFrame(el, bubbleFrameCfg);
+            applyBubbleFrameStyle(el, bubbleFrameCfg);
         }
         if (senderId) {
             // ✅ الضغط على الاسم يفتح الملف الشخصي الآن (بدل الضغط على الصورة المحذوفة) — نفس
@@ -8949,7 +8949,7 @@ async function reloadBubbleShopSection() {
                     const isActive = shopData.activeItemId === it._id;
                     const isOwned = !!it.owned;
                     return `
-                    <div class="rounded-xl p-2.5 text-center border ${isActive ? 'border-yellow-400' : 'border-gray-700'} bb ${it.cssClass}">
+                    <div class="rounded-xl p-2.5 text-center border ${isActive ? 'border-yellow-400' : 'border-gray-700'} bb ${it.cssClass}" data-bubble-preview-id="${it._id}">
                         <p class="text-[11px] font-bold mb-1.5 truncate nm">${escapeHtml(it.name)}</p>
                         <div class="flex gap-1.5 mb-1.5">
                             ${it.durations.map(d => `<button type="button" class="bubble-shop-duration-pill flex-1 text-[10px] py-1 rounded-full bg-black/30" data-days="${d.days}" data-item-id="${it._id}">${d.days === 7 ? '7 أيام' : d.days + ' يوماً'}<br>${coinIconHTML(10)} ${fmtNum(d.price)}</button>`).join('')}
@@ -8964,6 +8964,14 @@ async function reloadBubbleShopSection() {
                 `}).join('')}
             </div>
         `;
+        // 🛡️ fix/shop-bubble-frame-preview: نفس applyBubbleFrameStyle التي تستخدمها دردشة
+        // الغرفة بالضبط (bubble-frame-render.js) — لا نسخة ثانية؛ بطاقة بلا frame.url فعلي
+        // (الغالبية) تبقى بمسارها الحالي (bb/cssClass فقط) بلا أي تغيير
+        shopData.items.forEach((it) => {
+            if (!it.frame?.url) return;
+            const card = section.querySelector(`[data-bubble-preview-id="${it._id}"]`);
+            if (card) applyBubbleFrameStyle(card, it);
+        });
         bindBubbleShopButtons();
     } catch (error) {
         console.error('Failed to reload bubble shop:', error);
@@ -14165,44 +14173,12 @@ async function loadRoomChatBubbleFrames() {
     } catch (_) { /* فشل الجلب غير قاتل — كل الفقاعات تستمر بمسارها الحالي (CSS فقط) ببساطة */ }
 }
 
-// ✅ يُطبَّق فوق bubbleClass العادي (classList يبقى كما هو، لا يُستبدَل) — يتجاوز فقط الخصائص
-// التي يحتاجها الإطار فعلياً عبر inline style (أعلى أولوية من أي صنف CSS بلا !important، فلا
-// تعارض حتى لو كان لنفس الصنف قاعدة background/border جاهزة مسبقاً كـ.fanclub-bubble-gold)
-function applyRoomChatBubbleFrame(el, cfg) {
-    const f = cfg.frame;
-    if (!f || !f.url) return;
-    el.style.position = 'relative';
-    el.style.background = 'transparent';
-    el.style.borderStyle = 'solid';
-    el.style.borderWidth = '0';
-    el.style.borderImageSource = `url(${f.url})`;
-    const s = f.slice || {};
-    el.style.borderImageSlice = `${s.top ?? 50} ${s.right ?? 50} ${s.bottom ?? 50} ${s.left ?? 50} fill`;
-    el.style.borderImageWidth = `${f.borderWidth ?? 18}px`;
-    el.style.borderImageOutset = '0';
-    el.style.borderImageRepeat = 'stretch';
-    el.style.padding = `${f.padY ?? 9}px ${f.padX ?? 16}px`;
-    if (f.textColor) el.style.color = f.textColor;
-    if (cfg.reserveTop) el.style.marginTop = `${cfg.reserveTop}px`;
-
-    const o = cfg.ornament;
-    if (o && o.url) {
-        const img = document.createElement('img');
-        img.className = 'room-chat-bubble-ornament';
-        img.src = o.url;
-        img.alt = '';
-        img.setAttribute('aria-hidden', 'true');
-        img.loading = 'lazy';
-        img.decoding = 'async';
-        img.style.width = `${o.width ?? 38}px`;
-        img.style.height = `${o.height ?? 26}px`;
-        img.style.top = '0px';
-        if (o.anchor === 'top-end') img.style.insetInlineEnd = '0px';
-        else img.style.insetInlineStart = '0px';
-        img.style.transform = `translate(${o.offsetX ?? 0}px, ${o.offsetY ?? 0}px)`;
-        el.appendChild(img);
-    }
-}
+// ✅ fix/shop-bubble-frame-preview: applyBubbleFrameStyle (الدالة الفعلية — راجع
+// public/js/bubble-frame-render.js، مُحمَّلة بـ<script> مستقلة بـindex.html) تُطبَّق فوق
+// bubbleClass العادي (classList يبقى كما هو، لا يُستبدَل) — يتجاوز فقط الخصائص التي يحتاجها
+// الإطار فعلياً عبر inline style (أعلى أولوية من أي صنف CSS بلا !important). كانت نسخة
+// مكرَّرة هنا (applyRoomChatBubbleFrame) تخدم دردشة الغرفة فقط؛ متجر الفقاعات (ملف التعريف/
+// الإعدادات) والدردشة العامة تستدعيان نفس الدالة المشتركة الآن أيضاً — لا نسخة ثانية بأي مكان
 
 // 🛡️ feat/fanclub-final: وزن إعلان الدخول — ذهبي (9+)، بلاتيني (13+)، أسطوري متحرك (17+).
 // fanClubEntrance الوارد هنا مُستبعَد مسبقاً تحت Lv.9 بالخادم، فهذا فقط يُفرِّق الثلاثة فوقها
@@ -24779,6 +24755,12 @@ function displayMessage(message) {
             ${!isMyMessage ? `<button class="report-public-msg-btn text-gray-400 hover:text-red-400 text-[10px]" title="إبلاغ"><i class="fas fa-exclamation-triangle"></i></button>` : ''}
         </div>
     `;
+    // 🛡️ fix/shop-bubble-frame-preview: نفس applyBubbleFrameStyle التي تستخدمها دردشة الغرفة
+    // والمتجر — بعد innerHTML أعلاه تحديداً (نفس سبب الترتيب بـappendRoomChatMessage)
+    const publicBubbleFrameCfg = senderBubbleClass && roomChatBubbleFrameConfigs.get(senderBubbleClass);
+    if (publicBubbleFrameCfg && roomChatBubbleFrameReady.get(senderBubbleClass) === true) {
+        applyBubbleFrameStyle(messageElement, publicBubbleFrameCfg);
+    }
 
     chatMessages.appendChild(messageElement);
     chatMessages.scrollTop = chatMessages.scrollHeight;

@@ -227,3 +227,72 @@ describe('cosmeticController.purchase — تضارب الكتابة الحقيق
         expect(user.coins).toBe(100000);
     });
 });
+
+// 🛡️ fix/shop-bubble-frame-preview (مراجعة): "لماذا تُحسَم عناصر مؤطَّرة بالحالة المقفلة؟" —
+// ownedMap/activeId بـgetShop (أعلى الملف) تُقارَنان بـ_id العنصر حصراً، لا cssClass ولا
+// frame/ornament ولا source — هذا الاختبار يثبت العقد كاملاً (غير مملوك ← مملوك ومُفعَّل تلقائياً
+// فور الشراء ← مملوك وغير مُفعَّل بعد شراء/تفعيل عنصر آخر ← مُفعَّل مجدداً بطلب equip صريح)
+// لعنصر يحمل frame/ornament حقيقيَّين فعلياً، فلا لبس أن وجود الحقلين يُغيِّر هذا الحساب بشيء
+describe('getShop — حالة الملكية/التفعيل لعنصر مؤطَّر (frame/ornament) عبر دورة شراء/تبديل كاملة', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('غير مملوك ← مملوك ومُفعَّل تلقائياً فور الشراء ← يتراجع لمملوك/غير مُفعَّل بعد شراء آخر ← يعود مُفعَّلاً بـequip صريح', async () => {
+        const db = makeDb();
+        const user = seedUser(db, { _id: 'u1', coins: 100_000 });
+        const framedItem = {
+            _id: 'c1', name: 'ملكية', cssClass: 'bubble-malakiya', type: 'bubble', source: 'shop', isActive: true,
+            durations: [{ days: 7, price: 300 }, { days: 30, price: 900 }],
+            frame: { url: '/x/frame.png', slice: { top: 50, right: 50, bottom: 50, left: 50 }, borderWidth: 18, padY: 9, padX: 16, textColor: '#fde68a' },
+            ornament: { url: '/x/ornament.png', anchor: 'top-start', width: 38, height: 26, offsetX: -2, offsetY: -17 },
+            reserveTop: 12,
+            toObject() { return { ...this }; }
+        };
+        const plainItem = {
+            _id: 'c2', name: 'فقاعة عادية', cssClass: 'bubble-plain', type: 'bubble', source: 'shop', isActive: true,
+            durations: [{ days: 7, price: 150 }],
+            toObject() { return { ...this }; }
+        };
+        jest.spyOn(CosmeticItem, 'findById').mockImplementation((id) => Promise.resolve(id === 'c1' ? framedItem : plainItem));
+        const findChain = { sort: () => Promise.resolve([framedItem, plainItem]) };
+        jest.spyOn(CosmeticItem, 'find').mockReturnValue(findChain);
+        wireMocks(db);
+
+        async function fetchShop() {
+            const res = mockRes();
+            await cosmeticController.getShop(mockReq(), res);
+            return res.json.mock.calls[0][0].data;
+        }
+        async function fetchShopItem(id) {
+            const shop = await fetchShop();
+            return shop.items.find(it => it._id === id);
+        }
+
+        // (1) قبل أي شراء — غير مملوك، لا تفعيل
+        let malakiya = await fetchShopItem('c1');
+        expect(malakiya.owned).toBe(false);
+        let shop = await fetchShop();
+        expect(shop.activeItemId).toBeNull();
+
+        // (2) شراء "ملكية" — مملوك ومُفعَّل تلقائياً فوراً (راجع تعليق purchase أعلى الملف)
+        await cosmeticController.purchase(mockReq({ body: { itemId: 'c1', days: '7' } }), mockRes());
+        malakiya = await fetchShopItem('c1');
+        expect(malakiya.owned).toBe(true);
+        shop = await fetchShop();
+        expect(shop.activeItemId).toBe('c1');
+
+        // (3) شراء فقاعة أخرى — تحل محلها تلقائياً: "ملكية" تبقى مملوكة لكن غير مُفعَّلة الآن
+        // (frame/ornament لا يُغيِّران هذا الحساب بشيء — owned تبقى true، activeItemId فقط يتبدّل)
+        await cosmeticController.purchase(mockReq({ body: { itemId: 'c2', days: '7' } }), mockRes());
+        malakiya = await fetchShopItem('c1');
+        expect(malakiya.owned).toBe(true);
+        shop = await fetchShop();
+        expect(shop.activeItemId).toBe('c2');
+
+        // (4) تفعيل "ملكية" صراحة (equip) — تعود مُفعَّلة، تبقى مملوكة بالطبع
+        await cosmeticController.equip(mockReq({ body: { itemId: 'c1' } }), mockRes());
+        malakiya = await fetchShopItem('c1');
+        expect(malakiya.owned).toBe(true);
+        shop = await fetchShop();
+        expect(shop.activeItemId).toBe('c1');
+    });
+});
