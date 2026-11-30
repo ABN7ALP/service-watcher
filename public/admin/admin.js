@@ -1301,15 +1301,15 @@ class AdminDashboard {
                                 <option value="couple" ${item?.source === 'couple' ? 'selected' : ''}>الثنائي (معطَّل حالياً)</option>
                             </select>
                         </div>
-                        <div class="form-group" id="csFanClubLevelGroup"><label>مستوى نادي المعجبين الأدنى</label><input type="number" class="form-control" id="csFanClubTierLevel" value="${item?.fanClubTierLevel || ''}" min="1" max="20"></div>
+                        <div class="form-group" id="csFanClubLevelGroup"><label>مستوى نادي المعجبين الأدنى</label><input type="text" inputmode="numeric" class="form-control" id="csFanClubTierLevel" value="${item?.fanClubTierLevel || ''}"></div>
                         <div class="form-group" id="csDurationsGroup">
                             <label>أسعار المتجر (كوينز)</label>
                             <div style="display:flex;gap:8px;">
-                                <input type="number" class="form-control" id="csPrice7" placeholder="7 أيام" value="${d7}">
-                                <input type="number" class="form-control" id="csPrice30" placeholder="30 يوماً" value="${d30}">
+                                <input type="text" inputmode="numeric" class="form-control" id="csPrice7" placeholder="7 أيام" value="${d7}">
+                                <input type="text" inputmode="numeric" class="form-control" id="csPrice30" placeholder="30 يوماً" value="${d30}">
                             </div>
                         </div>
-                        <div class="form-group"><label>ترتيب العرض</label><input type="number" class="form-control" id="csSortOrder" value="${item?.sortOrder || 0}"></div>
+                        <div class="form-group"><label>ترتيب العرض</label><input type="text" inputmode="numeric" class="form-control" id="csSortOrder" value="${item?.sortOrder || 0}"></div>
                         <div class="form-group"><label><input type="checkbox" id="csIsActive" ${item?.isActive !== false ? 'checked' : ''}> نشط</label></div>
 
                         <div id="csBubbleFrameSection">
@@ -1322,15 +1322,15 @@ class AdminDashboard {
                                 <input type="file" class="form-control" id="csFrameFile" accept="image/png,image/gif,image/webp">
                             </div>
                             <div style="display:flex;gap:8px;">
-                                <div class="form-group" style="flex:1;"><label>تقطيع أعلى</label><input type="number" class="form-control" id="csFrameSliceTop" value="${frameDefaults.sliceTop}" min="0" max="200"></div>
-                                <div class="form-group" style="flex:1;"><label>تقطيع يمين</label><input type="number" class="form-control" id="csFrameSliceRight" value="${frameDefaults.sliceRight}" min="0" max="200"></div>
-                                <div class="form-group" style="flex:1;"><label>تقطيع أسفل</label><input type="number" class="form-control" id="csFrameSliceBottom" value="${frameDefaults.sliceBottom}" min="0" max="200"></div>
-                                <div class="form-group" style="flex:1;"><label>تقطيع يسار</label><input type="number" class="form-control" id="csFrameSliceLeft" value="${frameDefaults.sliceLeft}" min="0" max="200"></div>
+                                <div class="form-group" style="flex:1;"><label>تقطيع أعلى</label><input type="text" inputmode="numeric" class="form-control" id="csFrameSliceTop" value="${frameDefaults.sliceTop}"></div>
+                                <div class="form-group" style="flex:1;"><label>تقطيع يمين</label><input type="text" inputmode="numeric" class="form-control" id="csFrameSliceRight" value="${frameDefaults.sliceRight}"></div>
+                                <div class="form-group" style="flex:1;"><label>تقطيع أسفل</label><input type="text" inputmode="numeric" class="form-control" id="csFrameSliceBottom" value="${frameDefaults.sliceBottom}"></div>
+                                <div class="form-group" style="flex:1;"><label>تقطيع يسار</label><input type="text" inputmode="numeric" class="form-control" id="csFrameSliceLeft" value="${frameDefaults.sliceLeft}"></div>
                             </div>
                             <div style="display:flex;gap:8px;">
-                                <div class="form-group" style="flex:1;"><label>عرض الحد (px)</label><input type="number" class="form-control" id="csFrameBorderWidth" value="${frameDefaults.borderWidth}" min="0" max="60"></div>
-                                <div class="form-group" style="flex:1;"><label>حشو رأسي (px)</label><input type="number" class="form-control" id="csFramePadY" value="${frameDefaults.padY}" min="0" max="40"></div>
-                                <div class="form-group" style="flex:1;"><label>حشو أفقي (px)</label><input type="number" class="form-control" id="csFramePadX" value="${frameDefaults.padX}" min="0" max="60"></div>
+                                <div class="form-group" style="flex:1;"><label>عرض الحد (px)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameBorderWidth" value="${frameDefaults.borderWidth}"></div>
+                                <div class="form-group" style="flex:1;"><label>حشو رأسي (px)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadY" value="${frameDefaults.padY}"></div>
+                                <div class="form-group" style="flex:1;"><label>حشو أفقي (px)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadX" value="${frameDefaults.padX}"></div>
                                 <div class="form-group" style="flex:1;"><label>لون النص</label><input type="color" class="form-control" id="csFrameTextColor" value="${frameDefaults.textColor}" style="height:38px;padding:2px;"></div>
                             </div>
 
@@ -1346,13 +1346,13 @@ class AdminDashboard {
                                         <option value="top-end" ${ornamentDefaults.anchor === 'top-end' ? 'selected' : ''}>نهاية (يسار بـRTL)</option>
                                     </select>
                                 </div>
-                                <div class="form-group" style="flex:1;"><label>العرض (px)</label><input type="number" class="form-control" id="csOrnamentWidth" value="${ornamentDefaults.width}" min="0" max="200"></div>
-                                <div class="form-group" style="flex:1;"><label>الارتفاع (px)</label><input type="number" class="form-control" id="csOrnamentHeight" value="${ornamentDefaults.height}" min="0" max="200"></div>
+                                <div class="form-group" style="flex:1;"><label>العرض (px)</label><input type="text" inputmode="numeric" class="form-control" id="csOrnamentWidth" value="${ornamentDefaults.width}"></div>
+                                <div class="form-group" style="flex:1;"><label>الارتفاع (px)</label><input type="text" inputmode="numeric" class="form-control" id="csOrnamentHeight" value="${ornamentDefaults.height}"></div>
                             </div>
                             <div style="display:flex;gap:8px;">
-                                <div class="form-group" style="flex:1;"><label>إزاحة X (px)</label><input type="number" class="form-control" id="csOrnamentOffsetX" value="${ornamentDefaults.offsetX}" min="-100" max="100"></div>
-                                <div class="form-group" style="flex:1;"><label>إزاحة Y (px)</label><input type="number" class="form-control" id="csOrnamentOffsetY" value="${ornamentDefaults.offsetY}" min="-100" max="100"></div>
-                                <div class="form-group" style="flex:1;"><label>حجز علوي (reserveTop، px)</label><input type="number" class="form-control" id="csReserveTop" value="${reserveTopDefault}" min="0" max="60"></div>
+                                <div class="form-group" style="flex:1;"><label>إزاحة X (px)</label><input type="text" inputmode="numeric" class="form-control" id="csOrnamentOffsetX" value="${ornamentDefaults.offsetX}"></div>
+                                <div class="form-group" style="flex:1;"><label>إزاحة Y (px)</label><input type="text" inputmode="numeric" class="form-control" id="csOrnamentOffsetY" value="${ornamentDefaults.offsetY}"></div>
+                                <div class="form-group" style="flex:1;"><label>حجز علوي (reserveTop، px)</label><input type="text" inputmode="numeric" class="form-control" id="csReserveTop" value="${reserveTopDefault}"></div>
                             </div>
                         </div>
                     </div>
@@ -1371,6 +1371,28 @@ class AdminDashboard {
         toggleBubbleSection();
         typeSelect.addEventListener('change', toggleBubbleSection);
 
+        // 🛡️ hotfix/fix-cosmetic-admin-multipart: الحقول الرقمية قد تعرض أرقاماً هندية/فارسية
+        // (١٨،۱۸) بإعدادات عربية — parseInt/parseFloat الإنجليزية تُعيدها NaN صامتاً فتختزل
+        // لـ0 بالاحتياط || 0 بدل القيمة المكتوبة فعلاً. csVal تُطبِّع قبل أي تحليل؛
+        // readBubbleFrameFields مصدر واحد تستخدمه المعاينة الحيّة والحفظ الفعلي معاً، فلا تطبيع
+        // مكرَّر ولا احتمال انحراف بين النسختين
+        const csVal = (id) => {
+            const v = modal.querySelector(id).value;
+            return typeof v === 'string'
+                ? v.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٫٬]/g, '.').replace(/−/g, '-').trim()
+                : v;
+        };
+        const csNum = (id) => parseFloat(csVal(id)) || 0;
+        const readBubbleFrameFields = () => ({
+            slice: { top: csNum('#csFrameSliceTop'), right: csNum('#csFrameSliceRight'), bottom: csNum('#csFrameSliceBottom'), left: csNum('#csFrameSliceLeft') },
+            borderWidth: csNum('#csFrameBorderWidth'), padY: csNum('#csFramePadY'), padX: csNum('#csFramePadX'),
+            textColor: modal.querySelector('#csFrameTextColor').value || null,
+            ornamentAnchor: modal.querySelector('#csOrnamentAnchor').value,
+            ornamentWidth: csNum('#csOrnamentWidth'), ornamentHeight: csNum('#csOrnamentHeight'),
+            ornamentOffsetX: csNum('#csOrnamentOffsetX'), ornamentOffsetY: csNum('#csOrnamentOffsetY'),
+            reserveTop: csNum('#csReserveTop')
+        });
+
         // ✅ نفس نمط pushLiveToRealRoom باستوديو الإطارات بالضبط — iframe من نفس الأصل، نداء
         // window.bfApplyLive مباشرة بلا postMessage، في كل تغيير حقل/ملف
         let liveFrameObjectUrl = null, liveOrnamentObjectUrl = null;
@@ -1380,29 +1402,14 @@ class AdminDashboard {
             if (!previewReady || !previewFrame.contentWindow?.bfApplyLive) return;
             const frameUrl = liveFrameObjectUrl || fr.url || '';
             if (!frameUrl) { previewFrame.contentWindow.bfApplyLive({}); return; }
+            const f = readBubbleFrameFields();
             previewFrame.contentWindow.bfApplyLive({
-                frame: {
-                    url: frameUrl,
-                    slice: {
-                        top: parseFloat(modal.querySelector('#csFrameSliceTop').value) || 0,
-                        right: parseFloat(modal.querySelector('#csFrameSliceRight').value) || 0,
-                        bottom: parseFloat(modal.querySelector('#csFrameSliceBottom').value) || 0,
-                        left: parseFloat(modal.querySelector('#csFrameSliceLeft').value) || 0
-                    },
-                    borderWidth: parseFloat(modal.querySelector('#csFrameBorderWidth').value) || 0,
-                    padY: parseFloat(modal.querySelector('#csFramePadY').value) || 0,
-                    padX: parseFloat(modal.querySelector('#csFramePadX').value) || 0,
-                    textColor: modal.querySelector('#csFrameTextColor').value || null
-                },
+                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor },
                 ornament: (liveOrnamentObjectUrl || orn.url) ? {
                     url: liveOrnamentObjectUrl || orn.url,
-                    anchor: modal.querySelector('#csOrnamentAnchor').value,
-                    width: parseFloat(modal.querySelector('#csOrnamentWidth').value) || 0,
-                    height: parseFloat(modal.querySelector('#csOrnamentHeight').value) || 0,
-                    offsetX: parseFloat(modal.querySelector('#csOrnamentOffsetX').value) || 0,
-                    offsetY: parseFloat(modal.querySelector('#csOrnamentOffsetY').value) || 0
+                    anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY
                 } : null,
-                reserveTop: parseFloat(modal.querySelector('#csReserveTop').value) || 0
+                reserveTop: f.reserveTop
             });
         };
         previewFrame.addEventListener('load', () => { previewReady = true; pushLivePreview(); });
@@ -1427,44 +1434,26 @@ class AdminDashboard {
             const type = modal.querySelector('#csType').value;
             const source = modal.querySelector('#csSource').value;
             const durations = [];
-            const p7 = parseFloat(modal.querySelector('#csPrice7').value);
-            const p30 = parseFloat(modal.querySelector('#csPrice30').value);
+            const p7 = parseFloat(csVal('#csPrice7'));
+            const p30 = parseFloat(csVal('#csPrice30'));
             if (source === 'shop') {
                 if (p7 > 0) durations.push({ days: 7, price: p7 });
                 if (p30 > 0) durations.push({ days: 30, price: p30 });
             }
             const basePayload = {
                 type, name, cssClass, source, durations,
-                fanClubTierLevel: source === 'fanclub' ? (parseInt(modal.querySelector('#csFanClubTierLevel').value) || null) : null,
-                sortOrder: parseInt(modal.querySelector('#csSortOrder').value) || 0,
+                fanClubTierLevel: source === 'fanclub' ? (parseInt(csVal('#csFanClubTierLevel')) || null) : null,
+                sortOrder: parseInt(csVal('#csSortOrder')) || 0,
                 isActive: modal.querySelector('#csIsActive').checked
             };
             // ✅ frame/ornament تُرسَلان فقط لعنصر فقاعة — url الحالي (لو وُجد ولا ملف جديد
             // مُختار) يُعاد كما هو كي لا يضيع عند تعديل حقول أخرى فقط؛ الخادم يستبدله بالرابط
             // الجديد تلقائياً لو frameFile/ornamentFile مرفوعان فعلياً (راجع adminController.saveCosmetic)
             if (type === 'bubble') {
-                basePayload.frame = JSON.stringify({
-                    url: fr.url || null,
-                    slice: {
-                        top: parseInt(modal.querySelector('#csFrameSliceTop').value) || 0,
-                        right: parseInt(modal.querySelector('#csFrameSliceRight').value) || 0,
-                        bottom: parseInt(modal.querySelector('#csFrameSliceBottom').value) || 0,
-                        left: parseInt(modal.querySelector('#csFrameSliceLeft').value) || 0
-                    },
-                    borderWidth: parseInt(modal.querySelector('#csFrameBorderWidth').value) || 0,
-                    padY: parseInt(modal.querySelector('#csFramePadY').value) || 0,
-                    padX: parseInt(modal.querySelector('#csFramePadX').value) || 0,
-                    textColor: modal.querySelector('#csFrameTextColor').value || null
-                });
-                basePayload.ornament = JSON.stringify({
-                    url: orn.url || null,
-                    anchor: modal.querySelector('#csOrnamentAnchor').value,
-                    width: parseInt(modal.querySelector('#csOrnamentWidth').value) || 0,
-                    height: parseInt(modal.querySelector('#csOrnamentHeight').value) || 0,
-                    offsetX: parseInt(modal.querySelector('#csOrnamentOffsetX').value) || 0,
-                    offsetY: parseInt(modal.querySelector('#csOrnamentOffsetY').value) || 0
-                });
-                basePayload.reserveTop = parseInt(modal.querySelector('#csReserveTop').value) || 0;
+                const f = readBubbleFrameFields();
+                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor });
+                basePayload.ornament = JSON.stringify({ url: orn.url || null, anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY });
+                basePayload.reserveTop = f.reserveTop;
             }
 
             try {

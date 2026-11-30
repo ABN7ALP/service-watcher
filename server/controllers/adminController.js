@@ -1266,6 +1266,32 @@ exports.getCosmetics = async (req, res) => {
   }
 };
 
+// 🛡️ hotfix/fix-cosmetic-admin-multipart: multer (cosmeticAssetUpload) يُسلِّم كل حقل غير
+// ملف كسلسلة نصية بلا استثناء — durations لم تكن تُفكَّك من نصّها JSON إطلاقاً (فقط frame/
+// ornament)، فيرفضها Mongoose كسلسلة نصية لحقل مصفوفة مضمَّنة (CastError حقيقي بالإنتاج).
+// كما قد تصل الأرقام بأرقام هندية/فارسية (١٨،۱۸) من حقول إدخال بإعدادات عربية — Number()
+// الإنجليزية تُعيدها NaN صامتاً. الدوال هنا تطبّع الأرقام ثم تحلّل JSON بأمان (بلا استثناء غير
+// مُعالَج) قبل أي وصول لـMongoose
+const ARABIC_INDIC = '٠١٢٣٤٥٦٧٨٩', EXT_ARABIC_INDIC = '۰۱۲۳۴۵۶۷۸۹';
+function normalizeDigits(v) {
+  if (typeof v !== 'string') return v;
+  return v
+    .replace(/[٠-٩]/g, (d) => String(ARABIC_INDIC.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String(EXT_ARABIC_INDIC.indexOf(d)))
+    .replace(/[٫٬]/g, '.')
+    .replace(/−/g, '-')
+    .trim();
+}
+function toFiniteNumber(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  const n = Number(normalizeDigits(String(v ?? '')));
+  return Number.isFinite(n) ? n : NaN;
+}
+function parseJsonField(raw) {
+  if (typeof raw !== 'string') return raw;
+  try { return JSON.parse(raw); } catch { return undefined; }
+}
+
 // 🛡️ feat/bubble-frames: frame/ornament تصلان كحقلين JSON مُسلسَلين عبر multipart (نفس نمط
 // بقية حقول الفقاعة النصّية)، لا كائنين مباشرين — express.urlencoded/json لا يُفكّكان JSON
 // مضمَّناً بحقل نصّي من FormData. assertRealType هنا يبقى الفحص الحاسم على بايتات أي ملف
@@ -1278,11 +1304,76 @@ exports.saveCosmetic = async (req, res) => {
     const { itemId } = req.params;
     const { admin } = req;
 
+    // ✅ خطوة تفكيك واحدة قبل أي تحقّق — durations/frame/ornament قد تصل كسلاسل JSON
+    // مُسلسَلة (multipart) أو كائنات/مصفوفات حقيقية مباشرة (JSON body بلا ملفات) معاً بلا تمييز
+    if ('durations' in itemData) {
+      const parsed = parseJsonField(itemData.durations);
+      if (parsed === undefined) return res.status(400).json({ success: false, message: 'صيغة أسعار المتجر غير صالحة' });
+      itemData.durations = parsed;
+    }
+    if (Array.isArray(itemData.durations)) {
+      for (const d of itemData.durations) {
+        const days = toFiniteNumber(d.days), price = toFiniteNumber(d.price);
+        if (Number.isNaN(days) || Number.isNaN(price)) {
+          return res.status(400).json({ success: false, message: 'قيمة مدة/سعر غير صالحة ضمن أسعار المتجر' });
+        }
+        d.days = days; d.price = price;
+      }
+    }
     if (typeof itemData.frame === 'string') {
-      try { itemData.frame = JSON.parse(itemData.frame); } catch { itemData.frame = undefined; }
+      const parsed = parseJsonField(itemData.frame);
+      if (parsed === undefined) return res.status(400).json({ success: false, message: 'صيغة بيانات الإطار غير صالحة' });
+      itemData.frame = parsed;
     }
     if (typeof itemData.ornament === 'string') {
-      try { itemData.ornament = JSON.parse(itemData.ornament); } catch { itemData.ornament = undefined; }
+      const parsed = parseJsonField(itemData.ornament);
+      if (parsed === undefined) return res.status(400).json({ success: false, message: 'صيغة بيانات الزخرفة غير صالحة' });
+      itemData.ornament = parsed;
+    }
+    // ✅ أرقام هندية/فارسية محتملة داخل frame/ornament (مستدعٍ لا يمرّ بالعميل المُطبَّع، أو
+    // عميل قديم مخبوء بالكاش) — تُطبَّع هنا أيضاً؛ NaN تبقى بلا قيمة (تُحذَف) فيُطبَّق افتراضي
+    // المخطط بدل تخزين NaN فعلياً (راجع CosmeticItem.js: frame.slice.*/borderWidth/padY/padX)
+    if (itemData.frame && typeof itemData.frame === 'object') {
+      if (itemData.frame.slice && typeof itemData.frame.slice === 'object') {
+        ['top', 'right', 'bottom', 'left'].forEach((k) => {
+          if (itemData.frame.slice[k] === undefined) return;
+          const n = toFiniteNumber(itemData.frame.slice[k]);
+          if (Number.isNaN(n)) delete itemData.frame.slice[k]; else itemData.frame.slice[k] = n;
+        });
+      }
+      ['borderWidth', 'padY', 'padX'].forEach((k) => {
+        if (itemData.frame[k] === undefined) return;
+        const n = toFiniteNumber(itemData.frame[k]);
+        if (Number.isNaN(n)) delete itemData.frame[k]; else itemData.frame[k] = n;
+      });
+    }
+    if (itemData.ornament && typeof itemData.ornament === 'object') {
+      ['width', 'height', 'offsetX', 'offsetY'].forEach((k) => {
+        if (itemData.ornament[k] === undefined) return;
+        const n = toFiniteNumber(itemData.ornament[k]);
+        if (Number.isNaN(n)) delete itemData.ornament[k]; else itemData.ornament[k] = n;
+      });
+    }
+    // ✅ حقول مستوية (لا JSON) بنفس مشكلة الأرقام الهندية — reserveTop لها افتراضي معقول
+    // (تُحذَف عند NaN)؛ fanClubTierLevel تبقى null صريحة بدل NaN لو فارغة/غير صالحة
+    if (itemData.reserveTop !== undefined) {
+      const n = toFiniteNumber(itemData.reserveTop);
+      if (Number.isNaN(n)) delete itemData.reserveTop; else itemData.reserveTop = n;
+    }
+    if (itemData.sortOrder !== undefined) {
+      const n = toFiniteNumber(itemData.sortOrder);
+      itemData.sortOrder = Number.isNaN(n) ? 0 : n;
+    }
+    if (itemData.fanClubTierLevel !== undefined) {
+      if (itemData.fanClubTierLevel === null || itemData.fanClubTierLevel === '') {
+        itemData.fanClubTierLevel = null;
+      } else {
+        const n = toFiniteNumber(itemData.fanClubTierLevel);
+        itemData.fanClubTierLevel = Number.isNaN(n) ? null : n;
+      }
+    }
+    if (typeof itemData.isActive === 'string') {
+      itemData.isActive = itemData.isActive === 'true' || itemData.isActive === 'on' || itemData.isActive === '1';
     }
 
     const frameFile = req.files?.frameFile?.[0];

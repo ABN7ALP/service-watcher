@@ -34,6 +34,14 @@ const adminLogSchema = new mongoose.Schema({
       'create_frame',
       'update_frame',
       'delete_frame',
+      // 🛡️ hotfix/fix-cosmetic-admin-multipart: مفقودة منذ أول إضافة لـadminController.
+      // saveCosmetic/deleteCosmetic (feat/gift-fx-and-cosmetics-base) — كل حفظ/حذف لعنصر
+      // فقاعة أو إعلان دخول كان ينجح فعلياً بقاعدة البيانات، ثم يرمي AdminLog.create خطأ
+      // validation (قيمة خارج enum) يصل العميل كـ500 "فشل الحفظ" رغم أن العنصر قد حُفظ أصلاً —
+      // اكتُشفت أثناء التحقّق المتصفحي لهذا الإصلاح (الحفظ عبر النموذج الحقيقي)
+      'create_cosmetic',
+      'update_cosmetic',
+      'delete_cosmetic',
       'add_music_track',
       'delete_music_track',
       'update_settings',
