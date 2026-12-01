@@ -1399,7 +1399,7 @@ socket.on('sendMessage', async (messageData) => {
 
         // 2️⃣ جلب الرسالة مع populate
              const populatedMessage = await Message.findById(newMessage._id)
-            .populate('sender', 'username profileImage activeBubbleCosmeticClass activeFrameClass')
+            .populate('sender', 'username profileImage activeBubbleCosmeticClass activeFrameClass level')
             .populate({
                 path: 'replyTo',
                 populate: {
@@ -1790,12 +1790,25 @@ socket.on('refreshBlockData', async () => {
                 if (room.host && seat.user.toString() === room.host.toString()) {
                     return socket.emit('seat-error', 'لا يمكن طرد مضيف الغرفة من مقعده');
                 }
+                // 🛡️ fix/bubble-frames-v2 (bug #3): نفس قاعدة host-kick-room أعلى الملف بالضبط —
+                // كانت غائبة هنا تماماً (الفجوة المطلوب سدّها صراحة): مسؤول مساعد لا يقدر يُنزل
+                // مسؤولاً آخر من مقعده، فقط المضيف يملك هذي الصلاحية عليهم
+                const actorIsHost = room.host && room.host.toString() === socket.user._id.toString();
+                const targetIsModerator = room.moderators.some(m => m.toString() === seat.user.toString());
+                if (targetIsModerator && !actorIsHost) {
+                    return socket.emit('seat-error', 'لا يمكن لمسؤول إنزال مسؤول آخر من مقعده');
+                }
                 const kickedUserId = seat.user.toString();
 
-                await VoiceRoom.updateOne(
-                    { _id: room._id, 'seats.seatNumber': parseInt(seatNumber) },
+                // 🛡️ fix/bubble-frames-v2: تحديث ذرّي مشروط بأن المقعد لا يزال لنفس الشاغل
+                // المقروء أعلاه بالضبط (لا updateOne غير مشروط سابقاً) — يمنع تضارباً حقيقياً
+                // (مسؤولان يُنزلان نفس الشخص بآنٍ واحد تقريباً): الثاني لا يجد تطابقاً فلا يُعيد
+                // بث user-left-seat/you-were-kicked لإزالة أنجزها الأول فعلاً
+                const updated = await VoiceRoom.findOneAndUpdate(
+                    { _id: room._id, 'seats.seatNumber': parseInt(seatNumber), 'seats.user': kickedUserId },
                     { $set: { 'seats.$.user': null, 'seats.$.joinedAt': null, 'seats.$.isMuted': false } }
                 );
+                if (!updated) return;
 
                 io.to(`room-chat-${roomId}`).emit('user-left-seat', { roomId, seatNumber: parseInt(seatNumber), userId: kickedUserId });
                 io.to(`user:${kickedUserId}`).emit('you-were-kicked', { roomId, userId: kickedUserId }); // ✅ إشعار خاص للمطرود نفسه فقط — لا داعي لوصوله لكل متصل بالمنصة

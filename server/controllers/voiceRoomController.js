@@ -297,7 +297,14 @@ exports.getRoomById = async (req, res) => {
         }
 
         const isHost = room.host && room.host._id.toString() === req.user.id;
-        const isModerator = room.moderators.some(m => m.toString() === req.user.id);
+        // 🛡️ fix/bubble-frames-v2 (bug #3 — "room admins cannot remove a user from a seat"):
+        // الجذر الحقيقي — .populate('moderators', ...) أعلاه يجعل كل عنصر مستنداً كاملاً (id/
+        // username/...) لا ObjectId خاماً؛ m.toString() على مستند كامل لا يُعيد معرّفه أبداً
+        // (ينحدر لـ"[object Object]" الافتراضي)، فتبقى isModerator=false لأي مسؤول مساعد حقيقي
+        // دوماً — myRole تصل العميل 'guest' فيختفي زر "طرد"/"إنزال" من ورقة الملف الشخصي كلياً،
+        // رغم أن التحقّق الفعلي بـhost-kick-seat (canModerate، على مستند غير مُرفَق) كان سليماً
+        // طوال الوقت. نفس نمط isHost أعلاه بالضبط (._id.toString() لا .toString() المباشر)
+        const isModerator = room.moderators.some(m => m._id.toString() === req.user.id);
 
         // 🛡️ مستخدم مطرود من هذي الغرفة بالكامل (وليس فقط من مقعد) — يُمنع من الدخول إطلاقاً
         // حتى يُنهي المضيف البث ويبدأ جلسة جديدة (kickedUsers تُفرَّغ تلقائياً حينها، انظر

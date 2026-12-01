@@ -15,11 +15,25 @@ function applyBubbleFrameStyle(el, cfg) {
     el.style.borderWidth = '0';
     el.style.borderImageSource = `url(${f.url})`;
     const s = f.slice || {};
-    el.style.borderImageSlice = `${s.top ?? 50} ${s.right ?? 50} ${s.bottom ?? 50} ${s.left ?? 50} fill`;
-    el.style.borderImageWidth = `${f.borderWidth ?? 18}px`;
+    const sTop = s.top ?? 50, sRight = s.right ?? 50, sBottom = s.bottom ?? 50, sLeft = s.left ?? 50;
+    el.style.borderImageSlice = `${sTop} ${sRight} ${sBottom} ${sLeft} fill`;
     el.style.borderImageOutset = '0';
     el.style.borderImageRepeat = 'stretch';
-    el.style.padding = `${f.padY ?? 9}px ${f.padX ?? 16}px`;
+    el.style.boxSizing = 'border-box';
+    // ✅ feat/bubble-frames-v2: scale (حاضر = رقم فعلي، لا null) هو مفتاح التبديل الوحيد —
+    // مقاس حدّ مستقل لكل جهة (شريحتها × scale، px حقيقية لا نسبة borderWidth موحَّدة واحدة)
+    // + حشو مستقل لكل جهة + حدّ أدنى للعرض، يدعم تصاميم إطارات غير متماثلة (تنين/قطة/جليد).
+    // غياب scale التام (فقاعات ما قبل v2) يبقيها على مسارها الأصلى الموحَّد بلا أي تغيير
+    if (f.scale !== undefined && f.scale !== null) {
+        const bw = (v) => `${(v * f.scale).toFixed(2)}px`;
+        el.style.borderImageWidth = `${bw(sTop)} ${bw(sRight)} ${bw(sBottom)} ${bw(sLeft)}`;
+        const p = f.pad || {};
+        el.style.padding = `${p.top ?? 0}px ${p.right ?? 0}px ${p.bottom ?? 0}px ${p.left ?? 0}px`;
+        el.style.minWidth = f.minWidth ? `${f.minWidth}px` : '';
+    } else {
+        el.style.borderImageWidth = `${f.borderWidth ?? 18}px`;
+        el.style.padding = `${f.padY ?? 9}px ${f.padX ?? 16}px`;
+    }
     if (f.textColor) el.style.color = f.textColor;
     if (cfg.reserveTop) el.style.marginTop = `${cfg.reserveTop}px`;
 

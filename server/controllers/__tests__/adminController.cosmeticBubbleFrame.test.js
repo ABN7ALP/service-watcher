@@ -111,6 +111,55 @@ describe('CosmeticItem.frame/ornament — مخطط Mongoose مباشرة (بلا
         });
         expect(it.validateSync()).toBeUndefined();
     });
+
+    // 🛡️ feat/bubble-frames-v2: scale/pad/minWidth — مقاس حدّ مستقل لكل جهة (تصاميم غير
+    // متماثلة: تنين/قطة/جليد...). غيابها التام (فقاعات ما قبل v2) يجب أن يبقى صالحاً ولا يُغيِّر
+    // شيئاً بالمخطط القديم؛ حضورها يخضع لنفس أسلوب التحقّق (min/max) كبقية حقول الإطار
+    test('غياب scale/pad/minWidth تماماً يبقي frame صالحاً تماماً كالمسار القديم', () => {
+        const it = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, borderWidth: 18 } });
+        expect(it.frame.scale).toBeUndefined();
+        expect(it.frame.pad).toBeUndefined();
+        expect(it.frame.minWidth).toBeUndefined();
+        expect(it.validateSync()).toBeUndefined();
+    });
+
+    test('frame.scale خارج المدى [0.1, 2] يُرفَض بخطأ تحقّق', () => {
+        const tooSmall = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, scale: 0.05 } });
+        expect(tooSmall.validateSync().errors['frame.scale']).toBeDefined();
+        const tooBig = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, scale: 3 } });
+        expect(tooBig.validateSync().errors['frame.scale']).toBeDefined();
+    });
+
+    test('frame.pad.* خارج المدى [0, 120] يُرفَض بخطأ تحقّق على الجهة المحدَّدة فقط', () => {
+        const it = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, scale: 0.5, pad: { top: 15, right: 30, bottom: 12, left: 150 } } });
+        const err = it.validateSync();
+        expect(err.errors['frame.pad.left']).toBeDefined();
+        expect(err.errors['frame.pad.top']).toBeUndefined();
+    });
+
+    test('frame.minWidth خارج المدى [0, 300] يُرفَض بخطأ تحقّق', () => {
+        const it = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, scale: 0.5, minWidth: 500 } });
+        expect(it.validateSync().errors['frame.minWidth']).toBeDefined();
+    });
+
+    // ✅ مثال التنين الحرفي من المواصفات (bubbles-batch2.json المتوقَّع من المالك):
+    // slice 51/54/46/88 (T/R/B/L)، scale 0.5، pad 15/30/12/47، minWidth 75
+    test('مثال التنين الحرفي من المواصفات (slice/scale/pad/minWidth معاً) يمر التحقّق كاملاً', () => {
+        const it = new CosmeticItem({
+            ...MIN_BUBBLE,
+            frame: {
+                url: CLOUD_URL,
+                slice: { top: 51, right: 54, bottom: 46, left: 88 },
+                scale: 0.5,
+                pad: { top: 15, right: 30, bottom: 12, left: 47 },
+                minWidth: 75
+            }
+        });
+        expect(it.validateSync()).toBeUndefined();
+        expect(it.frame.scale).toBe(0.5);
+        expect(it.frame.pad.left).toBe(47);
+        expect(it.frame.minWidth).toBe(75);
+    });
 });
 
 describe('saveCosmetic — يمرّر frame/ornament فعلياً لتحديث مستند الفقاعة الحقيقي', () => {
@@ -174,6 +223,46 @@ describe('saveCosmetic — يمرّر frame/ornament فعلياً لتحديث �
     });
 });
 
+// 🛡️ fix/bubble-frames-v2: مراجعة "الحذف لا يحذف فعلياً" — findByIdAndDelete السابقة كانت
+// تمحو المستند بالكامل فوراً (مُتحقَّق فعلياً بإعادة إنتاج حقيقية: سيرفر+قاعدة بيانات حقيقيين،
+// الحذف نجح فعلاً هناك)، لكنها تخالف "المالك يحتفظ بما اشتراه حتى الانتهاء" صراحة — تمحو
+// frame.url/ownership resolution فوراً لأي مالك حالي. الحذف الناعم هنا (deletedAt+isActive:false)
+// يُبقي بيانات الإطار حيّة لمن يملكها فعلاً (راجع getBubbleFrames أعلاه) بينما يُخفي العنصر عن
+// القائمة/المتجر فوراً (راجع getCosmetics/getShop)
+describe('deleteCosmetic — حذف ناعم (لا حقيقي) يُبقي بيانات المالكين الحاليين', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('يضبط deletedAt+isActive:false عبر findByIdAndUpdate — لا findByIdAndDelete إطلاقاً', async () => {
+        const deleteSpy = jest.spyOn(CosmeticItem, 'findByIdAndDelete');
+        const updateSpy = jest.spyOn(CosmeticItem, 'findByIdAndUpdate').mockResolvedValue({ _id: 'c1', name: 'فقاعة', type: 'bubble' });
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+
+        const req = { params: { itemId: 'c1' }, admin: { _id: 'admin1' }, ip: '127.0.0.1', app: { get: () => null } };
+        await adminController.deleteCosmetic(req, mockRes());
+
+        expect(deleteSpy).not.toHaveBeenCalled();
+        expect(updateSpy).toHaveBeenCalledWith('c1', expect.objectContaining({ isActive: false }), expect.anything());
+        expect(updateSpy.mock.calls[0][1].deletedAt).toBeInstanceOf(Date);
+    });
+
+    test('عنصر غير موجود (itemId خاطئ/محذوف مسبقاً) يُعيد 404، لا 200 زائفاً', async () => {
+        jest.spyOn(CosmeticItem, 'findByIdAndUpdate').mockResolvedValue(null);
+        const res = mockRes();
+        await adminController.deleteCosmetic({ params: { itemId: 'ghost' }, admin: { _id: 'admin1' }, ip: '1', app: { get: () => null } }, res);
+        expect(res.status).toHaveBeenCalledWith(404);
+    });
+});
+
+describe('getCosmetics — عنصر محذوف ناعماً (deletedAt) يختفي من قائمة لوحة التحكم فوراً', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('الاستعلام يُفلتِر deletedAt:null صراحة', async () => {
+        const findSpy = jest.spyOn(CosmeticItem, 'find').mockReturnValue({ sort: () => Promise.resolve([]) });
+        await adminController.getCosmetics({}, mockRes());
+        expect(findSpy).toHaveBeenCalledWith({ deletedAt: null });
+    });
+});
+
 describe('getBubbleFrames — يستبعد أي عنصر بلا frame.url فعلي (ضمان الرجوع للمسار الافتراضي)', () => {
     afterEach(() => jest.restoreAllMocks());
 
@@ -186,11 +275,27 @@ describe('getBubbleFrames — يستبعد أي عنصر بلا frame.url فعل
         const res = mockRes();
         await cosmeticController.getBubbleFrames({}, res);
         expect(findSpy).toHaveBeenCalledWith(expect.objectContaining({
-            type: 'bubble', isActive: true, 'frame.url': { $exists: true, $ne: null }
+            type: 'bubble', 'frame.url': { $exists: true, $ne: null }
         }));
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
             status: 'success',
             data: { frames: { 'bubble-gold': { frame: { url: CLOUD_URL, borderWidth: 18 }, ornament: null, reserveTop: 12 } } }
         }));
+    });
+
+    // 🛡️ fix/bubble-frames-v2 (مراجعة): "المالك يحتفظ بفقاعته المؤطَّرة حتى الانتهاء" — الاستعلام
+    // هنا لا يحمل isActive/deletedAt إطلاقاً (بخلاف getCosmetics/getShop)، فلا يُسقِط عمداً عنصراً
+    // عُطِّل أو حُذِف ناعماً بينما مستخدم ما زال مُفعِّلاً لصنفه بالدردشة الفعلية
+    test('عنصر مُعطَّل (isActive:false) أو محذوف ناعماً (deletedAt محدَّد) يبقى ضمن الخريطة — لا يُفلتَر هنا إطلاقاً', async () => {
+        jest.spyOn(CosmeticItem, 'find').mockReturnValue({
+            select: jest.fn().mockResolvedValue([
+                { cssClass: 'bubble-deleted-but-owned', isActive: false, deletedAt: new Date(), frame: { url: CLOUD_URL, borderWidth: 18 }, ornament: null, reserveTop: 0 }
+            ])
+        });
+        const res = mockRes();
+        await cosmeticController.getBubbleFrames({}, res);
+        const body = res.json.mock.calls[0][0];
+        expect(body.data.frames['bubble-deleted-but-owned']).toBeDefined();
+        expect(body.data.frames['bubble-deleted-but-owned'].frame.url).toBe(CLOUD_URL);
     });
 });

@@ -54,7 +54,29 @@ const frameSchema = new mongoose.Schema({
         type: String,
         default: null,
         validate: { validator: isValidHexColor, message: 'لون النص يجب أن يكون hex سداسي صالح (مثال: #fde68a)' }
-    }
+    },
+    // ✅ feat/bubble-frames-v2: مقاس لكل جهة مستقل (اختياري بالكامل — default:undefined يمنع
+    // ظهوره لأي فقاعة لم تُحدِّده صراحة) لتصاميم إطارات غير متماثلة (تنين/قطة/جليد...) تحتاج
+    // سماكة حدّ مختلفة لكل حافة بدل borderWidth الموحَّد الوحيد أعلاه. حضوره (رقم، لا null) هو
+    // مفتاح التبديل الوحيد بالعميل (bubble-frame-render.js) بين المسارين — غيابه التام يبقي
+    // أي فقاعة حالية (بلا scale) على مسارها الأصلي (borderWidth/padY/padX) بلا أي تغيير
+    scale: { type: Number, min: 0.1, max: 2, default: undefined },
+    // ✅ حشو مستقل لكل جهة (px) — يُستخدَم فقط حين يحضر scale أعلاه. سكيما فرعية صريحة (لا كائن
+    // مضمَّن عادي) + default:undefined على المسار الأب نفسه — بلا هذا كان Mongoose يُنشئ كائن
+    // pad:{} فارغاً تلقائياً لكل فقاعة حتى بلا scale إطلاقاً (كل جهة بمفردها default:undefined،
+    // لكن الحاوية الأم نفسها لا تتبع نفس القاعدة بلا سكيما فرعية خاصة بها)
+    pad: {
+        type: new mongoose.Schema({
+            top: { type: Number, min: 0, max: 120, default: undefined },
+            right: { type: Number, min: 0, max: 120, default: undefined },
+            bottom: { type: Number, min: 0, max: 120, default: undefined },
+            left: { type: Number, min: 0, max: 120, default: undefined }
+        }, { _id: false }),
+        default: undefined
+    },
+    // ✅ أدنى عرض (px) — بعض تصاميم الإطارات (أطراف جانبية عريضة كالتنين) تحتاج حداً أدنى
+    // لعرض الفقاعة كي لا تتشوّه الزخارف الجانبية مع نص قصير جداً
+    minWidth: { type: Number, min: 0, max: 300, default: undefined }
 }, { _id: false });
 
 const ornamentSchema = new mongoose.Schema({
@@ -89,6 +111,12 @@ const cosmeticItemSchema = new mongoose.Schema({
     fanClubTierLevel: { type: Number, default: null },
     isActive: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
+    // 🛡️ fix/bubble-frames-v2 (مراجعة): حذف ناعم — منفصل عمداً عن isActive (ذاك تبديل "تفعيل/
+    // تعطيل" عادي يستمر الأدمن برؤيته بالقائمة لإعادة تفعيله لاحقاً؛ هذا "حُذف نهائياً" يختفي
+    // من القائمة والمتجر فوراً). deleteCosmetic يضبطه بدل الحذف الحقيقي للمستند — لا يفقد
+    // المالكون الحاليون فقاعتهم المُفعَّلة فوراً (raw frame.url/ornament تبقى موجودة، تستمر
+    // بالرسم بالدردشة حتى انتهاء صلاحية ownedCosmetics الخاصة بهم — راجع getBubbleFrames)
+    deletedAt: { type: Date, default: null },
     // ✅ feat/bubble-frames: صورة إطار (border-image) + زخرفة زاوية اختياريتان — لفقاعات
     // (type:'bubble') فقط عملياً، لكن لا قيد enum صريح هنا (مصدرا الحالتين مستقلّان تماماً،
     // وelement.entrance الحالي CSS فقط دوماً فلا يصل frame أبداً بالممارسة). default:undefined

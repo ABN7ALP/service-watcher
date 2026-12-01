@@ -1280,9 +1280,15 @@ class AdminDashboard {
         const fr = item?.frame || {};
         const fs = fr.slice || {};
         const orn = item?.ornament || {};
+        const fpad = fr.pad || {};
         const frameDefaults = {
             sliceTop: fs.top ?? 50, sliceRight: fs.right ?? 50, sliceBottom: fs.bottom ?? 50, sliceLeft: fs.left ?? 50,
-            borderWidth: fr.borderWidth ?? 18, padY: fr.padY ?? 9, padX: fr.padX ?? 16, textColor: fr.textColor || '#fde68a'
+            borderWidth: fr.borderWidth ?? 18, padY: fr.padY ?? 9, padX: fr.padX ?? 16, textColor: fr.textColor || '#fde68a',
+            // ✅ feat/bubble-frames-v2: فارغة افتراضياً (لا رقماً) — غيابها التام هو مفتاح إبقاء
+            // المسار الكلاسيكي (borderWidth/padY/padX أعلاه) للفقاعات التي لم تحتَج تصميماً غير
+            // متماثل (تنين/قطة/جليد...)؛ تُملأ فقط من عنصر مُعدَّل سبق أن ضُبطت له هذي القيم
+            scale: fr.scale ?? '', padTop: fpad.top ?? '', padRight: fpad.right ?? '', padBottom: fpad.bottom ?? '', padLeft: fpad.left ?? '',
+            minWidth: fr.minWidth ?? ''
         };
         const ornamentDefaults = {
             anchor: orn.anchor || 'top-start', width: orn.width ?? 38, height: orn.height ?? 26,
@@ -1343,6 +1349,18 @@ class AdminDashboard {
                                 <div class="form-group" style="flex:1;"><label>لون النص</label><input type="color" class="form-control" id="csFrameTextColor" value="${frameDefaults.textColor}" style="height:38px;padding:2px;"></div>
                             </div>
 
+                            <p class="text-muted small" style="margin:6px 0;">مقاس لكل جهة مستقل (اختياري — لتصاميم غير متماثلة). اتركها فارغة لإبقاء "عرض الحد" الموحَّد أعلاه كما هو.</p>
+                            <div style="display:flex;gap:8px;">
+                                <div class="form-group" style="flex:1;"><label>مقياس (scale، 0.1-2)</label><input type="text" inputmode="decimal" class="form-control" id="csFrameScale" value="${frameDefaults.scale}" placeholder="مثال: 0.5"></div>
+                                <div class="form-group" style="flex:1;"><label>أدنى عرض (minWidth، px)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameMinWidth" value="${frameDefaults.minWidth}"></div>
+                            </div>
+                            <div style="display:flex;gap:8px;">
+                                <div class="form-group" style="flex:1;"><label>حشو أعلى (pad.top)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadTop" value="${frameDefaults.padTop}"></div>
+                                <div class="form-group" style="flex:1;"><label>حشو يمين (pad.right)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadRight" value="${frameDefaults.padRight}"></div>
+                                <div class="form-group" style="flex:1;"><label>حشو أسفل (pad.bottom)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadBottom" value="${frameDefaults.padBottom}"></div>
+                                <div class="form-group" style="flex:1;"><label>حشو يسار (pad.left)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadLeft" value="${frameDefaults.padLeft}"></div>
+                            </div>
+
                             <h4 style="margin:14px 0 8px;font-size:13px;color:#9ca3af;">زخرفة زاوية (اختياري)</h4>
                             <div class="form-group"><label>صورة الزخرفة (png/gif/webp، حتى 4MB)</label>
                                 ${orn.url ? `<p class="text-muted small">صورة زخرفة حالية موجودة — اختر ملفاً جديداً لاستبدالها، أو اتركه فارغاً لإبقائها كما هي.</p>` : ''}
@@ -1392,15 +1410,33 @@ class AdminDashboard {
                 : v;
         };
         const csNum = (id) => parseFloat(csVal(id)) || 0;
-        const readBubbleFrameFields = () => ({
-            slice: { top: csNum('#csFrameSliceTop'), right: csNum('#csFrameSliceRight'), bottom: csNum('#csFrameSliceBottom'), left: csNum('#csFrameSliceLeft') },
-            borderWidth: csNum('#csFrameBorderWidth'), padY: csNum('#csFramePadY'), padX: csNum('#csFramePadX'),
-            textColor: modal.querySelector('#csFrameTextColor').value || null,
-            ornamentAnchor: modal.querySelector('#csOrnamentAnchor').value,
-            ornamentWidth: csNum('#csOrnamentWidth'), ornamentHeight: csNum('#csOrnamentHeight'),
-            ornamentOffsetX: csNum('#csOrnamentOffsetX'), ornamentOffsetY: csNum('#csOrnamentOffsetY'),
-            reserveTop: csNum('#csReserveTop')
-        });
+        // ✅ feat/bubble-frames-v2: على عكس csNum أعلاه (يسقط الفارغ/غير الصالح لـ0 — مناسب
+        // لحقول لها افتراضي منطقي كـborderWidth)، هذي تُعيد undefined للفارغ — ضروري لـscale/
+        // minWidth/pad.*: حقل فارغ يجب أن يختفي كلياً من الكائن الناتج لا أن يتحوّل لـ0 حرفي
+        // (0 قيمة صالحة فعلياً لـpad مثلاً، فلا يصح استخدامها علامة "غير مُحدَّد")
+        const csNumOrUndef = (id) => {
+            const raw = csVal(id);
+            if (raw === '' || raw === null || raw === undefined) return undefined;
+            const n = parseFloat(raw);
+            return Number.isFinite(n) ? n : undefined;
+        };
+        const readBubbleFrameFields = () => {
+            const padTop = csNumOrUndef('#csFramePadTop'), padRight = csNumOrUndef('#csFramePadRight'),
+                padBottom = csNumOrUndef('#csFramePadBottom'), padLeft = csNumOrUndef('#csFramePadLeft');
+            const hasPad = [padTop, padRight, padBottom, padLeft].some((v) => v !== undefined);
+            return {
+                slice: { top: csNum('#csFrameSliceTop'), right: csNum('#csFrameSliceRight'), bottom: csNum('#csFrameSliceBottom'), left: csNum('#csFrameSliceLeft') },
+                borderWidth: csNum('#csFrameBorderWidth'), padY: csNum('#csFramePadY'), padX: csNum('#csFramePadX'),
+                textColor: modal.querySelector('#csFrameTextColor').value || null,
+                scale: csNumOrUndef('#csFrameScale'),
+                minWidth: csNumOrUndef('#csFrameMinWidth'),
+                pad: hasPad ? { top: padTop ?? 0, right: padRight ?? 0, bottom: padBottom ?? 0, left: padLeft ?? 0 } : undefined,
+                ornamentAnchor: modal.querySelector('#csOrnamentAnchor').value,
+                ornamentWidth: csNum('#csOrnamentWidth'), ornamentHeight: csNum('#csOrnamentHeight'),
+                ornamentOffsetX: csNum('#csOrnamentOffsetX'), ornamentOffsetY: csNum('#csOrnamentOffsetY'),
+                reserveTop: csNum('#csReserveTop')
+            };
+        };
 
         // ✅ نفس نمط pushLiveToRealRoom باستوديو الإطارات بالضبط — iframe من نفس الأصل، نداء
         // window.bfApplyLive مباشرة بلا postMessage، في كل تغيير حقل/ملف
@@ -1413,7 +1449,7 @@ class AdminDashboard {
             if (!frameUrl) { previewFrame.contentWindow.bfApplyLive({}); return; }
             const f = readBubbleFrameFields();
             previewFrame.contentWindow.bfApplyLive({
-                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor },
+                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad },
                 ornament: (liveOrnamentObjectUrl || orn.url) ? {
                     url: liveOrnamentObjectUrl || orn.url,
                     anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY
@@ -1460,7 +1496,10 @@ class AdminDashboard {
             // الجديد تلقائياً لو frameFile/ornamentFile مرفوعان فعلياً (راجع adminController.saveCosmetic)
             if (type === 'bubble') {
                 const f = readBubbleFrameFields();
-                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor });
+                // ✅ JSON.stringify يُسقِط مفاتيح undefined تلقائياً — scale/minWidth/pad الفارغة
+                // (لم تُملأ بالنموذج) لا تصل الخادم إطلاقاً، فيبقى مخطط Mongoose (default:undefined)
+                // يُطبَّق كما هو بدل تخزين قيمة فارغة فعلية
+                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad });
                 basePayload.ornament = JSON.stringify({ url: orn.url || null, anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY });
                 basePayload.reserveTop = f.reserveTop;
             }
