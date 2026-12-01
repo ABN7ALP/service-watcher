@@ -83,7 +83,13 @@
                 <!-- ⛔ الدردشة العامة القديمة أُلغيت — كل غرفة صوتية لها الآن دردشتها الخاصة -->
                 <aside id="chat-panel" class="hidden col-span-12 lg:col-span-3 bg-white/50 dark:bg-gray-800/50 backdrop-blur-sm rounded-xl p-4 flex-col h-[85vh] transition-colors duration-300">
                     <h3 class="font-bold mb-3">💬 الدردشة العامة</h3>
-                    <div id="chat-messages" class="flex-grow bg-gray-200/50 dark:bg-gray-900/50 rounded-lg p-2 overflow-y-auto mb-3 min-h-[300px]"></div>
+                    <!-- 🛡️ bf-v2 #4 (مراجعة): الخلفية الرمادية هنا كانت تلتفّ حول كل رسالة بالدردشة
+                         العامة فعلياً (العنصر الحقيقي الوحيد المعروض — ينتقل لنافذة الهاتف
+                         السفلية، #chat-panel أعلاه مُعطَّل دائماً) فتظهر كـ"صندوق" خلف أي فقاعة
+                         مؤطَّرة بصورة (شفافة الخلفية عمداً). كل رسالة عادية ترسم خلفيتها الخاصة
+                         أصلاً (bg-purple-800/80 أو bg-gray-700/70)، فإزالتها هنا لا تُفقِد أي
+                         تباين — تُطابِق فقط نمط دردشة الغرفة (بلا خلفية موحَّدة للحاوية إطلاقاً) -->
+                    <div id="chat-messages" class="flex-grow rounded-lg p-2 overflow-y-auto mb-3 min-h-[300px]"></div>
                     <div id="public-typing-indicator" class="text-xs text-purple-400 h-4 mb-1 px-1"></div>
                     <div class="chat-input-container">
                         <div class="relative">
