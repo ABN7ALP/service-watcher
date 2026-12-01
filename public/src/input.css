@@ -3076,26 +3076,38 @@ button, input, select, textarea { font-family: 'Cairo', sans-serif !important; }
    تصميم CSS). الصف الخارجي يصبح عموداً (ترويسة ثم فقاعة) بلا خلفية/حشو خاصّين به هو (الفقاعة
    وحدها تحمل الخلفية الآن)؛ 78% أقصى عرض يُطبَّق على الصف بأكمله (لا الفقاعة وحدها) لأن الصف
    fit-content أصلاً، وسطر الترويسة (صورة+اسم+مستوى) نادراً ما يتجاوز عرض الفقاعة عملياً */
+/* 🐛 مراجعة: max-width:78% كانت أيضاً هنا وعلى الفقاعة معاً — الصف الخارجي بقي width:fit-
+   content (موروث من .room-chat-message الأساسية)، فنسبة 78% على الفقاعة تُحسَب بالنسبة لحاوية
+   عرضها نفسه "يعتمد على محتواها" (fit-content) — حالة دائرية توقفها CSS فتُعامَل النسبة
+   كأنها غير محدَّدة (auto)، فتلتف الفقاعة لسطرين حتى برسائل قصيرة فعلياً (خصوصاً مع حشو جانبي
+   كبير كالتنين). الحل: الصف الخارجي الآن عرضه الكامل (width:100%, لا خلفية فيبدو كأنه نفس
+   الشكل تماماً بصرياً) وهو ما يمنح حاوية محدَّدة العرض فعلياً تُحسَب 78% الفقاعة بالنسبة لها
+   بشكل صحيح؛ الفقاعة نفسها تبقى fit-content ضمن ذلك العرض فتحتضن محتواها دون سطر إضافي زائف */
 .room-chat-message.has-bubble-cosmetic {
     flex-direction: column;
+    align-items: flex-start;
     gap: 3px;
     padding: 0;
     background: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    max-width: 78%;
+    width: 100%;
+    max-width: 100%;
 }
 .room-chat-msg-header-line {
     font-size: 12px;
 }
 /* ✅ لا معنى للنقطتين بعد الاسم الآن — لا نص يتبعه بنفس السطر (الفقاعة بسطر منفصل تحته) */
 .room-chat-msg-name.no-colon::after { content: ''; margin-inline-end: 0; }
-/* ✅ الفقاعة نفسها — نص الرسالة فقط بداخلها، بحدّ أقصى 78% وتفاف إلزامي لأي سلسلة طويلة
-   بلا مسافات (overflow-wrap:anywhere أقوى من break-word وحدها لهذي الحالة تحديداً) */
+/* ✅ الفقاعة نفسها — نص الرسالة فقط بداخلها، تحتضن محتواها+حشوها فعلياً (fit-content داخل
+   حاوية الآن محدَّدة العرض أعلاه) بحدّ أقصى 78% حقيقي، وتفاف إلزامي فقط حين يتجاوزه النص فعلاً
+   (overflow-wrap:anywhere أقوى من break-word وحدها لسلسلة طويلة بلا مسافات تحديداً) */
 .room-chat-msg-bubble-only {
     display: inline-block;
-    max-width: 78%;
     width: fit-content;
+    max-width: 78%;
+    box-sizing: border-box;
+    flex: 0 1 auto;
     word-break: break-word;
     overflow-wrap: anywhere;
     padding: 5px 10px;
