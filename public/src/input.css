@@ -3064,6 +3064,50 @@ button, input, select, textarea { font-family: 'Cairo', sans-serif !important; }
     margin-inline-end: 4px;
     background: #222;
 }
+/* ✅ feat/chat-bubble-layout: نفس الصورة لكن 20px — سطر الترويسة فوق فقاعة حقيقية (بند 1) */
+.room-chat-msg-avatar-sm {
+    --size: 20px;
+    border-radius: 50%;
+    vertical-align: -5px;
+    margin-inline-end: 4px;
+    background: #222;
+}
+/* ✅ feat/chat-bubble-layout: تخطيط Bigo بسطرين — فقط لرسالة تحمل فقاعة حقيقية (مؤطَّرة أو
+   تصميم CSS). الصف الخارجي يصبح عموداً (ترويسة ثم فقاعة) بلا خلفية/حشو خاصّين به هو (الفقاعة
+   وحدها تحمل الخلفية الآن)؛ 78% أقصى عرض يُطبَّق على الصف بأكمله (لا الفقاعة وحدها) لأن الصف
+   fit-content أصلاً، وسطر الترويسة (صورة+اسم+مستوى) نادراً ما يتجاوز عرض الفقاعة عملياً */
+.room-chat-message.has-bubble-cosmetic {
+    flex-direction: column;
+    gap: 3px;
+    padding: 0;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    max-width: 78%;
+}
+.room-chat-msg-header-line {
+    font-size: 12px;
+}
+/* ✅ لا معنى للنقطتين بعد الاسم الآن — لا نص يتبعه بنفس السطر (الفقاعة بسطر منفصل تحته) */
+.room-chat-msg-name.no-colon::after { content: ''; margin-inline-end: 0; }
+/* ✅ الفقاعة نفسها — نص الرسالة فقط بداخلها، بحدّ أقصى 78% وتفاف إلزامي لأي سلسلة طويلة
+   بلا مسافات (overflow-wrap:anywhere أقوى من break-word وحدها لهذي الحالة تحديداً) */
+.room-chat-msg-bubble-only {
+    display: inline-block;
+    max-width: 78%;
+    width: fit-content;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    padding: 5px 10px;
+    border-radius: 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    /* 🐛 نفس خاصيتَي .bb (معاينة المتجر فقط سابقاً، راجع fx-studio-prototype) — بدونهما
+       زخارف تصاميم CSS البحتة (::before/::after كالتاج/التوهّج/الشرر) لا تتموضع صحيحاً هنا؛
+       الفقاعة أصبحت الآن العنصر المناسب الوحيد لحملهما فعلياً بدل الصف الخارجي بأكمله */
+    position: relative;
+    isolation: isolate;
+}
 /* ✅ رسائل النظام (.msg.sys بالنموذج) — فقاعة ذهبية شفافة بدل الزجاجية الموحّدة */
 .room-chat-message.room-chat-bubble-sys {
     background: rgba(255,212,90,0.1);

@@ -17,7 +17,18 @@ function applyBubbleFrameStyle(el, cfg) {
     const s = f.slice || {};
     const sTop = s.top ?? 50, sRight = s.right ?? 50, sBottom = s.bottom ?? 50, sLeft = s.left ?? 50;
     el.style.borderImageSlice = `${sTop} ${sRight} ${sBottom} ${sLeft} fill`;
-    el.style.borderImageOutset = '0';
+    // ✅ feat/chat-bubble-layout: بروز صورة الإطار خارج الصندوق (قرون/أجنحة/توهّج يتجاوز حافة
+    // الفقاعة عمداً) — border-image-outset وحده لا يُغيّر مساحة التخطيط الفعلية (طلاء بصري فقط
+    // كـbox-shadow)، فهامش مساوٍ بكل جهة هنا إلزامي كي يحجز نفس المساحة فعلياً ولا تتداخل
+    // الزخرفة البارزة مع العنصر المجاور (رسالة أخرى، سطر الاسم فوقها) بصرياً
+    const fo = f.outset;
+    if (fo) {
+        const oTop = fo.top ?? 0, oRight = fo.right ?? 0, oBottom = fo.bottom ?? 0, oLeft = fo.left ?? 0;
+        el.style.borderImageOutset = `${oTop}px ${oRight}px ${oBottom}px ${oLeft}px`;
+        el.style.margin = `${oTop}px ${oRight}px ${oBottom}px ${oLeft}px`;
+    } else {
+        el.style.borderImageOutset = '0';
+    }
     el.style.borderImageRepeat = 'stretch';
     el.style.boxSizing = 'border-box';
     // ✅ feat/bubble-frames-v2: scale (حاضر = رقم فعلي، لا null) هو مفتاح التبديل الوحيد —
@@ -57,4 +68,17 @@ function applyBubbleFrameStyle(el, cfg) {
         img.style.transform = `translate(${o.offsetX ?? 0}px, ${o.offsetY ?? 0}px)`;
         el.appendChild(img);
     }
+}
+
+// ✅ feat/chat-bubble-layout: شارة مستوى المرسل المشتركة — "Lv7" لا رقماً مجرَّداً (بند 2
+// بالمواصفات)، نفس الدالة لدردشة الغرفة والعامة معاً بدل نسختين مكرَّرتين كانتا شبه متطابقتين
+function chatLevelBadgeHTML(level) {
+    const lvl = Number(level) || 1;
+    return `<span class="room-chat-msg-lvb ${lvl >= 20 ? 'hi' : ''}">Lv${lvl}</span>`;
+}
+
+// ✅ نفس نمط login.js — يتيح اختبار chatLevelBadgeHTML مباشرة بـJest (Node) بلا أي أثر
+// بالمتصفح (module غير معرَّفة هناك إطلاقاً، فهذا الشرط لا يُنفَّذ قط خارج Node)
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { chatLevelBadgeHTML };
 }
