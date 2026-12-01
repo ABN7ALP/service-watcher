@@ -269,6 +269,16 @@ document.addEventListener('error', (event) => {
     if (img.classList.contains('avatar__frame')) { img.remove(); return; }
     if (img.closest('.admin-special-badge')) { img.closest('.admin-special-badge').remove(); return; }
     if (img.classList.contains('avatar__photo--fallbackable')) { img.remove(); return; }
+    // 🛡️ fix/profile-sheet-images: شارة الثروة بنافذة ملف الغرفة (صورة حقيقية لكل مستوى 1-80،
+    // لا بديل محلي جاهز لها) — عند فشل تحميلها تُستبدَل بأيقونة fa-gem العامة (نفس أيقونة
+    // "مستوى الثروة" بمركز الملف الشخصي الكامل) بدل أيقونة الصورة المكسورة بالمتصفح
+    if (img.classList.contains('room-profile-support-badge-img')) {
+        const fallback = document.createElement('i');
+        fallback.className = 'fas fa-gem';
+        fallback.style.cssText = 'font-size:15px;color:#fbbf24;';
+        img.replaceWith(fallback);
+        return;
+    }
     if (!(img.classList.contains('avatar__photo') || img.hasAttribute('data-avatar-fallback'))) return;
     // ✅ حارس منع الحلقة: لو كانت src الحالية تساوي الاحتياطي الافتراضي فعلاً (إمّا كانت كذلك
     // أصلاً أو استُبدلت هنا سابقاً) لا نعيد التعيين مجدداً — يقطع أي حلقة نظرياً حتى لو فشل
@@ -4352,14 +4362,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
                 <div class="room-profile-club-row room-profile-club-row-rect">
                     <div class="room-profile-club-card room-profile-club-card-rect" id="room-profile-fanclub-card">
-                        <img src="https://res.cloudinary.com/dntlt5xry/image/upload/v1790284710/ai-generated-love-heart-flying-with-cute-wings-3d-design-suitable-for-valentine-and-design-elements-png.png" class="room-profile-club-icon-img" alt="">
+                        <!-- 🛡️ fix/profile-sheet-images: صورة Cloudinary خام بلا أي احتياطي فشل
+                             تحميل سابقاً (أيقونة مكسورة حين يُحجَب الشبكة/تفشل الصورة) — استُبدلت
+                             بنفس مكوّن الأيقونة المرسومة بـFont Awesome المُستخدَم فعلياً بكل
+                             مكان آخر بالتطبيق لنفس المفهوم (راجع profile-hub، .club-icon-fanclub)
+                             فلا يعتمد على أي صورة خارجية إطلاقاً -->
+                        <span class="club-icon-fanclub club-icon-sm">
+                            <i class="fas fa-feather-alt club-icon-wing club-icon-wing-left"></i>
+                            <i class="fas fa-heart club-icon-heart"></i>
+                            <i class="fas fa-feather-alt club-icon-wing club-icon-wing-right"></i>
+                        </span>
                         <div class="room-profile-club-card-text">
                             <p class="room-profile-club-title">${escapeHtml(p.clubName || 'نادي المعجبين')}</p>
                             <p class="room-profile-club-sub">انضم الآن</p>
                         </div>
                     </div>
                     <div class="room-profile-club-card room-profile-club-card-rect" id="room-profile-guardian-card">
-                        <img src="https://res.cloudinary.com/dntlt5xry/image/upload/v1790284531/game-badges-violet-heart-with-wings-and-crown-game-app-badge-icon-png.png" class="room-profile-club-icon-img" alt="">
+                        <span class="club-icon-guardian club-icon-sm">
+                            <i class="fas fa-shield-halved club-icon-shield"></i>
+                            <i class="fas fa-heart club-icon-shield-heart"></i>
+                        </span>
                         <div class="room-profile-club-card-text">
                             <p class="room-profile-club-title">الحماة</p>
                             <span class="room-profile-soon-chip">قريباً</span>
