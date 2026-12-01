@@ -31,7 +31,7 @@ exports.getPublicMessages = async (req, res, next) => {
              const messages = await Message.find({ room: 'public-room' })
             .sort('-createdAt')
             .limit(50)
-            .populate('sender', 'username profileImage activeFrameClass activeBubbleCosmeticClass')
+            .populate('sender', 'username profileImage activeFrameClass activeBubbleCosmeticClass level')
             .populate({
                 path: 'replyTo',
                 populate: {

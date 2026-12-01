@@ -3057,6 +3057,14 @@ button, input, select, textarea { font-family: 'Cairo', sans-serif !important; }
     background: linear-gradient(90deg, #3d7bff, #7b5cff);
 }
 .room-chat-msg-lvb.hi { background: linear-gradient(90deg, #f0a81c, #ff4f8b); }
+/* 🛡️ bf-v2 #4: صورة المرسل (22px دائرية) قبل الاسم — بديل المربّع الأزرق الذي كان هنا */
+.room-chat-msg-avatar {
+    --size: 22px;
+    border-radius: 50%;
+    vertical-align: -6px;
+    margin-inline-end: 4px;
+    background: #222;
+}
 /* ✅ رسائل النظام (.msg.sys بالنموذج) — فقاعة ذهبية شفافة بدل الزجاجية الموحّدة */
 .room-chat-message.room-chat-bubble-sys {
     background: rgba(255,212,90,0.1);

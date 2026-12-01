@@ -1259,7 +1259,10 @@ exports.deleteGift = async (req, res) => {
 // =====================================================
 exports.getCosmetics = async (req, res) => {
   try {
-    const items = await CosmeticItem.find().sort('type sortOrder');
+    // 🛡️ fix/bubble-frames-v2 (مراجعة): deletedAt:null — عنصر محذوف (حذف ناعم، راجع
+    // deleteCosmetic) يختفي من قائمة لوحة التحكم فوراً؛ isActive:false (تعطيل عادي عبر نموذج
+    // التعديل، لا حذف) يبقى ظاهراً بحدّه الأحمر كما كان دوماً — حالتان مختلفتان تماماً الآن
+    const items = await CosmeticItem.find({ deletedAt: null }).sort('type sortOrder');
     res.json({ success: true, items });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1341,11 +1344,20 @@ exports.saveCosmetic = async (req, res) => {
           if (Number.isNaN(n)) delete itemData.frame.slice[k]; else itemData.frame.slice[k] = n;
         });
       }
-      ['borderWidth', 'padY', 'padX'].forEach((k) => {
-        if (itemData.frame[k] === undefined) return;
+      ['borderWidth', 'padY', 'padX', 'scale', 'minWidth'].forEach((k) => {
+        if (itemData.frame[k] === undefined || itemData.frame[k] === null || itemData.frame[k] === '') return;
         const n = toFiniteNumber(itemData.frame[k]);
         if (Number.isNaN(n)) delete itemData.frame[k]; else itemData.frame[k] = n;
       });
+      // ✅ feat/bubble-frames-v2: pad{top,right,bottom,left} — نفس تطبيع الأرقام الهندية، نفس
+      // "NaN لا تُخزَّن أبداً" (حذف المفتاح بدل قيمة فاسدة، يسقط لصفر افتراضياً بالعميل وقت الرسم)
+      if (itemData.frame.pad && typeof itemData.frame.pad === 'object') {
+        ['top', 'right', 'bottom', 'left'].forEach((k) => {
+          if (itemData.frame.pad[k] === undefined) return;
+          const n = toFiniteNumber(itemData.frame.pad[k]);
+          if (Number.isNaN(n)) delete itemData.frame.pad[k]; else itemData.frame.pad[k] = n;
+        });
+      }
     }
     if (itemData.ornament && typeof itemData.ornament === 'object') {
       ['width', 'height', 'offsetX', 'offsetY'].forEach((k) => {
@@ -1425,12 +1437,18 @@ exports.saveCosmetic = async (req, res) => {
   }
 };
 
+// 🛡️ fix/bubble-frames-v2 (مراجعة): حذف ناعم لا حقيقي — raw حذف المستند (findByIdAndDelete
+// السابقة) كان يمحو frame.url/ornament.url نهائياً فوراً لكل مستخدم يملك هذا العنصر فعلياً،
+// فتختفي فقاعته المُؤطَّرة من الدردشة فوراً رغم أنه دفع لها ولم تنتهِ صلاحيتها بعد — يخالف
+// "المالك يحتفظ بما اشتراه حتى الانتهاء" صراحة. isActive:false أيضاً هنا (لا deletedAt وحده)
+// يمنعه من الظهور بأي كتالوج شراء جديد؛ deletedAt وحده هو فلتر الظهور بقائمة لوحة التحكم/المتجر
+// (راجع getCosmetics/getShop)، بينما getBubbleFrames (رسم الدردشة) لا يتحقق من أيّهما إطلاقاً
 exports.deleteCosmetic = async (req, res) => {
   try {
     const { itemId } = req.params;
     const { admin } = req;
 
-    const item = await CosmeticItem.findByIdAndDelete(itemId);
+    const item = await CosmeticItem.findByIdAndUpdate(itemId, { deletedAt: new Date(), isActive: false }, { new: true });
     if (!item) return res.status(404).json({ success: false, message: 'العنصر غير موجود' });
 
     await AdminLog.logAction({

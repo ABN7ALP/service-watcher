@@ -52,9 +52,13 @@ exports.getShop = async (req, res) => {
 // يرى حتى شكل الحقل لأي صنف لم يُؤطَّر فعلاً، فيستمر بمساره الحالي بلا أي تغيير
 exports.getBubbleFrames = async (req, res) => {
     try {
+        // 🛡️ fix/bubble-frames-v2 (مراجعة): بلا isActive/deletedAt هنا عمداً — هذا رسم الدردشة
+        // الفعلي لأي مستخدم ما زال مُفعِّلاً (activeBubbleCosmeticClass) لهذا الصنف، لا كتالوج
+        // شراء جديد (ذاك getShop، يبقى مفلتراً isActive:true). مالك حالي لعنصر عُطِّل أو حُذِف
+        // (حذف ناعم — raw deletedAt) يستمر يرى فقاعته المؤطَّرة كما هي حتى تنتهي صلاحيتها —
+        // بالضبط ما يحتاجه "يحتفظ بها حتى الانتهاء"؛ فقط إزالة الحقل أو الصورة نفسها يُسقطها الآن
         const items = await CosmeticItem.find({
             type: 'bubble',
-            isActive: true,
             'frame.url': { $exists: true, $ne: null }
         }).select('cssClass frame ornament reserveTop');
         const frames = {};

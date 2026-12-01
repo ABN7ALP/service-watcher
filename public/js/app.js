@@ -2609,10 +2609,13 @@ document.addEventListener('DOMContentLoaded', () => {
         el.className = `room-chat-message ${bubbleClass}`;
         const safeName = escapeHtml(msg.sender?.username || '');
         const safeContent = escapeHtml(msg.content || '');
-        // ✅ طلب صريح (بند 6 — مطابقة §.lvb بالنموذج): شارة مستوى المرسل — ذهبي-وردي
-        // للمستويات العالية (hi)، أزرق-بنفسجي لبقية المستويات
+        // 🛡️ bf-v2 #4: شارة مستوى المرسل — ذهبي-وردي للمستويات العالية (hi)، أزرق-بنفسجي
+        // لبقية المستويات (تلوين حسب الفئة، لا مربّع أزرق موحَّد) — تنتقل الآن بعد الاسم بدل قبله
         const senderLevel = Number(msg.sender?.level) || 1;
         const levelBadge = `<span class="room-chat-msg-lvb ${senderLevel >= 20 ? 'hi' : ''}">${senderLevel}</span>`;
+        // 🛡️ bf-v2 #4: صورة المرسل (22px، avatarHTML بخاصيتها الاحتياطية الموحَّدة) تحل محل
+        // المربّع الأزرق السابق قبل الاسم
+        const senderAvatar = avatarHTML({ src: msg.sender?.profileImage, name: msg.sender?.username || '', userId: senderId, fetchSize: 44, sizeClass: 'room-chat-msg-avatar', photoAttrs: ' alt="" loading="lazy" decoding="async"' });
         // ✅ اسم أعلى داعمَين بالجلسة (نفس معيار .vip بالمقاعد) يلوَّن ذهبياً بالدردشة أيضاً
         // (مطابقة §.who.vip بالنموذج)، بدل لون hash الثابت للمستخدمين العاديين
         const isTopSupporterSender = currentRoomTopSupporters.slice(0, 2).some(s => s.userId === senderId);
@@ -2625,7 +2628,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // إطلاقاً (كانت <img class="room-chat-msg-avatar"> هنا) — فقاعة مدمجة بعرض محتواها فقط
         el.innerHTML = `
             <p class="room-chat-msg-line">
-                ${levelBadge}${isHostMsg ? '<i class="fas fa-crown room-chat-host-badge" title="المضيف"></i>' : ''}<span class="room-chat-msg-name ${isTopSupporterSender ? 'vip' : ''}"${nameStyle}>${safeName}</span><span class="room-chat-msg-text">${safeContent}</span>
+                ${senderAvatar}${isHostMsg ? '<i class="fas fa-crown room-chat-host-badge" title="المضيف"></i>' : ''}<span class="room-chat-msg-name ${isTopSupporterSender ? 'vip' : ''}"${nameStyle}>${safeName}</span>${levelBadge}<span class="room-chat-msg-text">${safeContent}</span>
             </p>
         `;
         // 🛡️ feat/bubble-frames: بعد innerHTML أعلاه تحديداً، لا قبله — applyBubbleFrameStyle
@@ -4372,7 +4375,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         </button>` : ''}
                         <button data-action="kick" class="room-profile-mgmt-btn">
                             <span class="room-profile-mgmt-icon" style="color:#f87171"><i class="fas fa-user-slash"></i></span>
-                            <span class="room-profile-mgmt-label">طرد</span>
+                            <!-- 🛡️ bf-v2 #3 (مراجعة): "طرد" كانت مُستخدَمة لحالتين مختلفتين فعلياً
+                                 (إنزال من المقعد فقط لو كان جالساً عبر host-kick-seat، أو طرد كامل
+                                 من الغرفة عبر host-kick-room لو لم يكن) بنفس التسمية — لا يوضّح
+                                 للمُستخدِم أن الأول لا يُخرجه من الغرفة، فقط من مقعده. التسمية الآن
+                                 تطابق الفعل الحقيقي الذي سيُنفَّذ عند هذا النقر تحديداً -->
+                            <span class="room-profile-mgmt-label">${isSeated ? 'إنزال من المقعد' : 'طرد'}</span>
                         </button>
                         ${currentRoomMyRole === 'host' ? `
                         <button data-action="mod" class="room-profile-mgmt-btn">
@@ -24741,11 +24749,15 @@ function displayMessage(message) {
         `;
     }
 
+                // 🛡️ bf-v2 #4: نفس شارة مستوى دردشة الغرفة بالضبط (تدرّج أزرق-بنفسجي عادي،
+                // ذهبي-وردي للمستويات العالية) — هنا بالدردشة العامة أيضاً، بعد الاسم مباشرة
+                const publicSenderLevel = Number(message.sender.level) || 1;
+                const publicLevelBadge = `<span class="room-chat-msg-lvb ${publicSenderLevel >= 20 ? 'hi' : ''}">${publicSenderLevel}</span>`;
                 messageElement.innerHTML = `
         ${avatarHTML({ src: message.sender.profileImage, name: message.sender.username, userId: message.sender._id, fetchSize: 28, frameClass: message.sender.activeFrameClass, sizeClass: 'w-7 h-7 flex-shrink-0', extraPhotoClass: 'cursor-pointer hover:ring-2 hover:ring-purple-400', photoAttrs: ` alt="${escapeHtml(message.sender.username)}" data-user-id="${message.sender._id}" loading="lazy" decoding="async"`, wrapStyle: '--size:28px' })}
         <div class="min-w-0 flex-1">
             ${replyHTML}
-            <p class="font-bold text-[11px] leading-tight ${isMyMessage ? 'text-yellow-300' : 'text-purple-300'}">${escapeHtml(message.sender.username)}</p>
+            <p class="font-bold text-[11px] leading-tight ${isMyMessage ? 'text-yellow-300' : 'text-purple-300'}">${escapeHtml(message.sender.username)}${publicLevelBadge}</p>
              <p class="text-white text-[13px] leading-snug break-words">${escapeHtml(message.content)}</p>
         </div>
         <div class="flex flex-col gap-1 flex-shrink-0">
