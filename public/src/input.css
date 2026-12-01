@@ -2094,7 +2094,6 @@ button, input, select, textarea { font-family: 'Cairo', sans-serif !important; }
     padding: 7px 10px;
     text-align: right;
 }
-.room-profile-club-icon-img { width: 26px; height: 26px; object-fit: contain; flex-shrink: 0; }
 /* ✅ طلب صريح: "ميّز لون العملة" — الأيقونة أصلاً أسود مسطّح؛ تلوين CSS filter لذهبي/كهرماني
    (نفس عائلة لون أرقام الكوينز #fbbf24) بدل تركها سوداء باهتة على خلفيات داكنة */
 .coin-icon-img {
