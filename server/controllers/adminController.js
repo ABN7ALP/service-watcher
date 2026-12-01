@@ -1358,6 +1358,14 @@ exports.saveCosmetic = async (req, res) => {
           if (Number.isNaN(n)) delete itemData.frame.pad[k]; else itemData.frame.pad[k] = n;
         });
       }
+      // ✅ feat/chat-bubble-layout: outset{top,right,bottom,left} — نفس تطبيع pad أعلاه بالضبط
+      if (itemData.frame.outset && typeof itemData.frame.outset === 'object') {
+        ['top', 'right', 'bottom', 'left'].forEach((k) => {
+          if (itemData.frame.outset[k] === undefined) return;
+          const n = toFiniteNumber(itemData.frame.outset[k]);
+          if (Number.isNaN(n)) delete itemData.frame.outset[k]; else itemData.frame.outset[k] = n;
+        });
+      }
     }
     if (itemData.ornament && typeof itemData.ornament === 'object') {
       ['width', 'height', 'offsetX', 'offsetY'].forEach((k) => {

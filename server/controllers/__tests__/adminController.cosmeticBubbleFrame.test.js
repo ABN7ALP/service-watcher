@@ -160,6 +160,40 @@ describe('CosmeticItem.frame/ornament — مخطط Mongoose مباشرة (بلا
         expect(it.frame.pad.left).toBe(47);
         expect(it.frame.minWidth).toBe(75);
     });
+
+    // 🛡️ feat/chat-bubble-layout (بند 3): outset{top,right,bottom,left} — نفس نمط pad بالضبط
+    // (سكيما فرعية صريحة + default:undefined)، مدى مختلف فقط [0, 20]
+    test('غياب outset تماماً يبقي frame صالحاً — لا يُغيِّر شيئاً بالفقاعات الحالية', () => {
+        const it = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, scale: 0.5 } });
+        expect(it.frame.outset).toBeUndefined();
+        expect(it.validateSync()).toBeUndefined();
+    });
+
+    test('frame.outset.* خارج المدى [0, 20] يُرفَض بخطأ تحقّق على الجهة المحدَّدة فقط', () => {
+        const it = new CosmeticItem({ ...MIN_BUBBLE, frame: { url: CLOUD_URL, scale: 0.5, outset: { top: 6.7, right: 3.5, bottom: 3.1, left: 25 } } });
+        const err = it.validateSync();
+        expect(err.errors['frame.outset.left']).toBeDefined();
+        expect(err.errors['frame.outset.top']).toBeUndefined();
+    });
+
+    // ✅ مثال التنين v3 الحرفي من المواصفات (bubbles-v3.json المتوقَّع من المالك):
+    // slice 51/53/45/87، scale 0.5 (دون تغيير)، pad 8/30/9/45، outset 6.7/3.5/3.1/5.5، minWidth 65
+    test('مثال التنين v3 الحرفي (slice/scale/pad/outset/minWidth معاً) يمر التحقّق كاملاً', () => {
+        const it = new CosmeticItem({
+            ...MIN_BUBBLE,
+            frame: {
+                url: CLOUD_URL,
+                slice: { top: 51, right: 53, bottom: 45, left: 87 },
+                scale: 0.5,
+                pad: { top: 8, right: 30, bottom: 9, left: 45 },
+                outset: { top: 6.7, right: 3.5, bottom: 3.1, left: 5.5 },
+                minWidth: 65
+            }
+        });
+        expect(it.validateSync()).toBeUndefined();
+        expect(it.frame.outset.top).toBe(6.7);
+        expect(it.frame.outset.left).toBe(5.5);
+    });
 });
 
 describe('saveCosmetic — يمرّر frame/ornament فعلياً لتحديث مستند الفقاعة الحقيقي', () => {

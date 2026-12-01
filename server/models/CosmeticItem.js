@@ -76,7 +76,21 @@ const frameSchema = new mongoose.Schema({
     },
     // ✅ أدنى عرض (px) — بعض تصاميم الإطارات (أطراف جانبية عريضة كالتنين) تحتاج حداً أدنى
     // لعرض الفقاعة كي لا تتشوّه الزخارف الجانبية مع نص قصير جداً
-    minWidth: { type: Number, min: 0, max: 300, default: undefined }
+    minWidth: { type: Number, min: 0, max: 300, default: undefined },
+    // ✅ feat/chat-bubble-layout: مدى بروز صورة الإطار خارج حدود الصندوق لكل جهة (px) —
+    // border-image-outset الحقيقي، لتصاميم فيها زخارف (قرون/أجنحة/توهّج) تتجاوز حافة الفقاعة
+    // عمداً. نفس نمط pad أعلاه بالضبط (سكيما فرعية صريحة + default:undefined على الأب) —
+    // العميل (bubble-frame-render.js) يُطابق هامشاً مساوياً بكل جهة فور حضوره كي لا تتداخل
+    // الزخرفة البارزة مع الفقاعة أو السطر الذي فوقها/تحتها بصرياً أبداً
+    outset: {
+        type: new mongoose.Schema({
+            top: { type: Number, min: 0, max: 20, default: undefined },
+            right: { type: Number, min: 0, max: 20, default: undefined },
+            bottom: { type: Number, min: 0, max: 20, default: undefined },
+            left: { type: Number, min: 0, max: 20, default: undefined }
+        }, { _id: false }),
+        default: undefined
+    }
 }, { _id: false });
 
 const ornamentSchema = new mongoose.Schema({

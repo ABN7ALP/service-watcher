@@ -2616,16 +2616,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const fanClubBubble = fanClubBubbleClass(msg.sender?.fanClub || null);
         const coupleBubble = coupleBubbleClass(msg.sender);
         const bubbleClass = fanClubBubble || coupleBubble || msg.sender?.activeBubbleCosmeticClass || 'room-chat-bubble-default';
-        el.className = `room-chat-message ${bubbleClass}`;
+        // 🛡️ feat/chat-bubble-layout: مفتاح التبديل الوحيد بين المسارين — أي فقاعة حقيقية
+        // (مؤطَّرة بصورة أو تصميم CSS بحت) تأخذ تخطيط Bigo بسطرين، الفقاعة الافتراضية فقط
+        // تبقى بسطرها المضغوط الحالي كما هو تماماً بلا أي تغيير (لا ارتفاع إضافي)
+        const hasBubbleCosmetic = bubbleClass !== 'room-chat-bubble-default';
+        el.className = hasBubbleCosmetic ? 'room-chat-message has-bubble-cosmetic' : `room-chat-message ${bubbleClass}`;
         const safeName = escapeHtml(msg.sender?.username || '');
         const safeContent = escapeHtml(msg.content || '');
-        // 🛡️ bf-v2 #4: شارة مستوى المرسل — ذهبي-وردي للمستويات العالية (hi)، أزرق-بنفسجي
-        // لبقية المستويات (تلوين حسب الفئة، لا مربّع أزرق موحَّد) — تنتقل الآن بعد الاسم بدل قبله
+        // 🛡️ feat/chat-bubble-layout (بند 2): "Lv7" لا رقماً مجرَّداً — دالة مشتركة بدل تكرارها
         const senderLevel = Number(msg.sender?.level) || 1;
-        const levelBadge = `<span class="room-chat-msg-lvb ${senderLevel >= 20 ? 'hi' : ''}">${senderLevel}</span>`;
-        // 🛡️ bf-v2 #4: صورة المرسل (22px، avatarHTML بخاصيتها الاحتياطية الموحَّدة) تحل محل
-        // المربّع الأزرق السابق قبل الاسم
-        const senderAvatar = avatarHTML({ src: msg.sender?.profileImage, name: msg.sender?.username || '', userId: senderId, fetchSize: 44, sizeClass: 'room-chat-msg-avatar', photoAttrs: ' alt="" loading="lazy" decoding="async"' });
+        const levelBadge = chatLevelBadgeHTML(senderLevel);
+        // 🛡️ bf-v2 #4 + feat/chat-bubble-layout: صورة المرسل — 22px بالسطر المضغوط الحالي،
+        // 20px فقط بسطر الترويسة الجديد فوق فقاعة مؤطَّرة/CSS (بند 1 بالمواصفات)
+        const senderAvatar = avatarHTML({ src: msg.sender?.profileImage, name: msg.sender?.username || '', userId: senderId, fetchSize: hasBubbleCosmetic ? 40 : 44, sizeClass: hasBubbleCosmetic ? 'room-chat-msg-avatar-sm' : 'room-chat-msg-avatar', photoAttrs: ' alt="" loading="lazy" decoding="async"' });
         // ✅ اسم أعلى داعمَين بالجلسة (نفس معيار .vip بالمقاعد) يلوَّن ذهبياً بالدردشة أيضاً
         // (مطابقة §.who.vip بالنموذج)، بدل لون hash الثابت للمستخدمين العاديين
         const isTopSupporterSender = currentRoomTopSupporters.slice(0, 2).some(s => s.userId === senderId);
@@ -2634,22 +2637,37 @@ document.addEventListener('DOMContentLoaded', () => {
         const fanClub = msg.sender?.fanClub || null;
         const fanClubStyle = fanClubNameColorStyle(fanClub);
         const nameStyle = isTopSupporterSender ? '' : (fanClubStyle || ` style="color:${getChatNameColor(senderId)}"`);
+        const crownHTML = isHostMsg ? '<i class="fas fa-crown room-chat-host-badge" title="المضيف"></i>' : '';
         // 🐛 مراجعة بصرية (طلب صريح، بند 5 — مطابقة §.msg بالنموذج حرفياً): بلا صورة للمرسل
         // إطلاقاً (كانت <img class="room-chat-msg-avatar"> هنا) — فقاعة مدمجة بعرض محتواها فقط
-        el.innerHTML = `
-            <p class="room-chat-msg-line">
-                ${senderAvatar}${isHostMsg ? '<i class="fas fa-crown room-chat-host-badge" title="المضيف"></i>' : ''}<span class="room-chat-msg-name ${isTopSupporterSender ? 'vip' : ''}"${nameStyle}>${safeName}</span>${levelBadge}<span class="room-chat-msg-text">${safeContent}</span>
-            </p>
-        `;
+        if (hasBubbleCosmetic) {
+            // 🛡️ feat/chat-bubble-layout (بند 1): سطر الترويسة (الصورة+الاسم+المستوى) خارج
+            // الفقاعة تماماً بلا خلفية، والفقاعة بسطر منفصل تحته تحوي نص الرسالة فقط — bubbleClass
+            // ينتقل من el (الصف الخارجي) لعنصر الفقاعة الداخلي وحده (نفس معاملة الإطار المصوَّر
+            // تماماً، فتصاميم CSS البحتة أيضاً لا تعود تُغلِّف الصورة/الاسم كما كانت تفعل سابقاً).
+            // no-colon: النقطتان بعد الاسم (::after) لا معنى لهما الآن ولا نص يتبعهما بنفس السطر
+            el.innerHTML = `
+                <p class="room-chat-msg-line room-chat-msg-header-line">
+                    ${senderAvatar}${crownHTML}<span class="room-chat-msg-name no-colon ${isTopSupporterSender ? 'vip' : ''}"${nameStyle}>${safeName}</span>${levelBadge}
+                </p>
+                <div class="room-chat-msg-bubble-only ${bubbleClass}"><span class="room-chat-msg-text">${safeContent}</span></div>
+            `;
+        } else {
+            el.innerHTML = `
+                <p class="room-chat-msg-line">
+                    ${senderAvatar}${crownHTML}<span class="room-chat-msg-name ${isTopSupporterSender ? 'vip' : ''}"${nameStyle}>${safeName}</span>${levelBadge}<span class="room-chat-msg-text">${safeContent}</span>
+                </p>
+            `;
+        }
         // 🛡️ feat/bubble-frames: بعد innerHTML أعلاه تحديداً، لا قبله — applyBubbleFrameStyle
-        // (bubble-frame-render.js) تُلحِق عنصر <img> الزخرفة كابن أخير بـel، وinnerHTML= يُفرِّغ
+        // (bubble-frame-render.js) تُلحِق عنصر <img> الزخرفة كابن أخير بالهدف، وinnerHTML= يُفرِّغ
         // كل أبناء العنصر عند تنفيذه؛ استدعاؤها قبل هذا السطر كان يمحو الزخرفة فوراً بلا أي أثر
         // ظاهر (bug اكتُشف بالتحقّق اليدوي — راجع التقرير). bubbleClass المحلول أعلاه بالضبط هو
         // مفتاح البحث — فقاعة بلا frame مُسجَّل بالخريطة (الغالبية) أو لم يَثبت تحميل صورتها بعد
         // تستمر بمسارها الحالي (CSS فقط عبر الصنف أعلاه) بلا أي تغيير
         const bubbleFrameCfg = roomChatBubbleFrameConfigs.get(bubbleClass);
-        if (bubbleFrameCfg && roomChatBubbleFrameReady.get(bubbleClass) === true) {
-            applyBubbleFrameStyle(el, bubbleFrameCfg);
+        if (hasBubbleCosmetic && bubbleFrameCfg && roomChatBubbleFrameReady.get(bubbleClass) === true) {
+            applyBubbleFrameStyle(el.querySelector('.room-chat-msg-bubble-only'), bubbleFrameCfg);
         }
         if (senderId) {
             // ✅ الضغط على الاسم يفتح الملف الشخصي الآن (بدل الضغط على الصورة المحذوفة) — نفس
@@ -2660,15 +2678,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 showUserProfileSheet(currentVoiceRoomId, null, senderId, msg.sender?.username || '');
             });
             // ✅ النقر على نص الرسالة نفسها يجهّز منشن رد سريع فوراً بحقل الكتابة ويفتح الكيبورد
-            // — بلا حاجة للمرور عبر نافذة الملف الشخصي لمجرد الرد
+            // — بلا حاجة للمرور عبر نافذة الملف الشخصي لمجرد الرد. بتخطيط السطرين، الفقاعة عنصر
+            // منفصل عن سطر الترويسة فتحتاج نفس المستمع أيضاً كي يستمر النقر على النص نفسه يعمل
             if (senderId !== myUserId) {
-                el.querySelector('.room-chat-msg-line').addEventListener('click', () => {
+                const quickReply = () => {
                     const input = document.getElementById('room-chat-input');
                     if (!input) return;
                     input.value = `@${msg.sender?.username || ''} `;
                     input.focus();
                     input.setSelectionRange(input.value.length, input.value.length);
-                });
+                };
+                el.querySelector('.room-chat-msg-line').addEventListener('click', quickReply);
+                el.querySelector('.room-chat-msg-bubble-only')?.addEventListener('click', quickReply);
             }
         }
         // ✅ يتابع آخر الرسائل تلقائياً فقط لو كنت أصلاً قريباً من الأسفل — لو مرّرت للأعلى
@@ -24758,8 +24779,12 @@ function displayMessage(message) {
     const messageElement = document.createElement('div');
     messageElement.dataset.messageId = message._id;
     const senderBubbleClass = message.sender.activeBubbleCosmeticClass || '';
+    // 🛡️ feat/chat-bubble-layout: نفس مفتاح التبديل بدردشة الغرفة — أي فقاعة حقيقية تأخذ
+    // تخطيط Bigo بسطرين، بلا فقاعة = السطر المضغوط الحالي بلا أي تغيير
+    const hasBubbleCosmetic = !!senderBubbleClass;
     // ✅ حجم موحّد أنيق ومضغوط على كل الشاشات (كمبيوتر وهاتف) — لا فرق بينهما بعد الآن
-    messageElement.className = 'message-container px-2.5 py-2 rounded-xl mb-2 flex items-start gap-2 relative group max-w-full ' + (senderBubbleClass || (isMyMessage ? 'bg-purple-800/80' : 'bg-gray-700/70'));
+    messageElement.className = 'message-container px-2.5 py-2 rounded-xl mb-2 flex items-start gap-2 relative group max-w-full '
+        + (hasBubbleCosmetic ? '' : (isMyMessage ? 'bg-purple-800/80' : 'bg-gray-700/70'));
 
     let replyHTML = '';
     if (message.replyTo && message.replyTo.sender) {
@@ -24771,17 +24796,16 @@ function displayMessage(message) {
         `;
     }
 
-                // 🛡️ bf-v2 #4: نفس شارة مستوى دردشة الغرفة بالضبط (تدرّج أزرق-بنفسجي عادي،
-                // ذهبي-وردي للمستويات العالية) — هنا بالدردشة العامة أيضاً، بعد الاسم مباشرة
-                const publicSenderLevel = Number(message.sender.level) || 1;
-                const publicLevelBadge = `<span class="room-chat-msg-lvb ${publicSenderLevel >= 20 ? 'hi' : ''}">${publicSenderLevel}</span>`;
-                messageElement.innerHTML = `
-        ${avatarHTML({ src: message.sender.profileImage, name: message.sender.username, userId: message.sender._id, fetchSize: 28, frameClass: message.sender.activeFrameClass, sizeClass: 'w-7 h-7 flex-shrink-0', extraPhotoClass: 'cursor-pointer hover:ring-2 hover:ring-purple-400', photoAttrs: ` alt="${escapeHtml(message.sender.username)}" data-user-id="${message.sender._id}" loading="lazy" decoding="async"`, wrapStyle: '--size:28px' })}
-        <div class="min-w-0 flex-1">
-            ${replyHTML}
-            <p class="font-bold text-[11px] leading-tight ${isMyMessage ? 'text-yellow-300' : 'text-purple-300'}">${escapeHtml(message.sender.username)}${publicLevelBadge}</p>
-             <p class="text-white text-[13px] leading-snug break-words">${escapeHtml(message.content)}</p>
-        </div>
+    // 🛡️ feat/chat-bubble-layout (بند 2): "Lv7" لا رقماً مجرَّداً — دالة مشتركة مع دردشة الغرفة
+    const publicSenderLevel = Number(message.sender.level) || 1;
+    const publicLevelBadge = chatLevelBadgeHTML(publicSenderLevel);
+    // 🛡️ feat/chat-bubble-layout (بند 1): صورة 20px فقط ضمن سطر الترويسة الجديد فوق فقاعة
+    // حقيقية (fetchSize ×2 لشاشات retina، نفس نسبة اعتُمدت بصورة دردشة الغرفة)؛ الحجم
+    // والجلب الحاليان (28px) يبقيان كما هما تماماً للرسائل بلا فقاعة — بلا أي تغيير
+    const publicAvatar = hasBubbleCosmetic
+        ? avatarHTML({ src: message.sender.profileImage, name: message.sender.username, userId: message.sender._id, fetchSize: 40, frameClass: message.sender.activeFrameClass, sizeClass: 'flex-shrink-0', extraPhotoClass: 'cursor-pointer hover:ring-2 hover:ring-purple-400', photoAttrs: ` alt="${escapeHtml(message.sender.username)}" data-user-id="${message.sender._id}" loading="lazy" decoding="async"`, wrapStyle: '--size:20px' })
+        : avatarHTML({ src: message.sender.profileImage, name: message.sender.username, userId: message.sender._id, fetchSize: 28, frameClass: message.sender.activeFrameClass, sizeClass: 'w-7 h-7 flex-shrink-0', extraPhotoClass: 'cursor-pointer hover:ring-2 hover:ring-purple-400', photoAttrs: ` alt="${escapeHtml(message.sender.username)}" data-user-id="${message.sender._id}" loading="lazy" decoding="async"`, wrapStyle: '--size:28px' });
+    const buttonsHTML = `
         <div class="flex flex-col gap-1 flex-shrink-0">
             <button class="reply-btn text-gray-400 hover:text-purple-400 text-[10px]" title="رد">
                 <i class="fas fa-reply"></i>
@@ -24789,11 +24813,35 @@ function displayMessage(message) {
             ${!isMyMessage ? `<button class="report-public-msg-btn text-gray-400 hover:text-red-400 text-[10px]" title="إبلاغ"><i class="fas fa-exclamation-triangle"></i></button>` : ''}
         </div>
     `;
+    if (hasBubbleCosmetic) {
+        // 🛡️ feat/chat-bubble-layout: اسم بلا فقاعة خلفه (ترويسة فقط)، ثم الفقاعة بسطر منفصل
+        // تحته تحوي نص الرسالة فقط — bubbleClass ينتقل من messageElement للفقاعة الداخلية وحدها
+        messageElement.innerHTML = `
+        ${publicAvatar}
+        <div class="min-w-0 flex-1">
+            ${replyHTML}
+            <p class="font-bold text-[11px] leading-tight ${isMyMessage ? 'text-yellow-300' : 'text-purple-300'}">${escapeHtml(message.sender.username)}${publicLevelBadge}</p>
+            <div class="room-chat-msg-bubble-only ${senderBubbleClass}"><span class="room-chat-msg-text">${escapeHtml(message.content)}</span></div>
+        </div>
+        ${buttonsHTML}
+    `;
+    } else {
+        messageElement.innerHTML = `
+        ${publicAvatar}
+        <div class="min-w-0 flex-1">
+            ${replyHTML}
+            <p class="font-bold text-[11px] leading-tight ${isMyMessage ? 'text-yellow-300' : 'text-purple-300'}">${escapeHtml(message.sender.username)}${publicLevelBadge}</p>
+             <p class="text-white text-[13px] leading-snug break-words">${escapeHtml(message.content)}</p>
+        </div>
+        ${buttonsHTML}
+    `;
+    }
     // 🛡️ fix/shop-bubble-frame-preview: نفس applyBubbleFrameStyle التي تستخدمها دردشة الغرفة
-    // والمتجر — بعد innerHTML أعلاه تحديداً (نفس سبب الترتيب بـappendRoomChatMessage)
+    // والمتجر — بعد innerHTML أعلاه تحديداً (نفس سبب الترتيب بـappendRoomChatMessage). الهدف
+    // الآن عنصر الفقاعة الداخلي وحده (room-chat-msg-bubble-only) لا الصف الخارجي بأكمله
     const publicBubbleFrameCfg = senderBubbleClass && roomChatBubbleFrameConfigs.get(senderBubbleClass);
-    if (publicBubbleFrameCfg && roomChatBubbleFrameReady.get(senderBubbleClass) === true) {
-        applyBubbleFrameStyle(messageElement, publicBubbleFrameCfg);
+    if (hasBubbleCosmetic && publicBubbleFrameCfg && roomChatBubbleFrameReady.get(senderBubbleClass) === true) {
+        applyBubbleFrameStyle(messageElement.querySelector('.room-chat-msg-bubble-only'), publicBubbleFrameCfg);
     }
 
     chatMessages.appendChild(messageElement);

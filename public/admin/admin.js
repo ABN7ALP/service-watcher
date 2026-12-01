@@ -1281,6 +1281,7 @@ class AdminDashboard {
         const fs = fr.slice || {};
         const orn = item?.ornament || {};
         const fpad = fr.pad || {};
+        const fOutset = fr.outset || {};
         const frameDefaults = {
             sliceTop: fs.top ?? 50, sliceRight: fs.right ?? 50, sliceBottom: fs.bottom ?? 50, sliceLeft: fs.left ?? 50,
             borderWidth: fr.borderWidth ?? 18, padY: fr.padY ?? 9, padX: fr.padX ?? 16, textColor: fr.textColor || '#fde68a',
@@ -1288,7 +1289,9 @@ class AdminDashboard {
             // المسار الكلاسيكي (borderWidth/padY/padX أعلاه) للفقاعات التي لم تحتَج تصميماً غير
             // متماثل (تنين/قطة/جليد...)؛ تُملأ فقط من عنصر مُعدَّل سبق أن ضُبطت له هذي القيم
             scale: fr.scale ?? '', padTop: fpad.top ?? '', padRight: fpad.right ?? '', padBottom: fpad.bottom ?? '', padLeft: fpad.left ?? '',
-            minWidth: fr.minWidth ?? ''
+            minWidth: fr.minWidth ?? '',
+            // ✅ feat/chat-bubble-layout: نفس منطق pad أعلاه (فارغ = غياب تام، لا صفر)
+            outsetTop: fOutset.top ?? '', outsetRight: fOutset.right ?? '', outsetBottom: fOutset.bottom ?? '', outsetLeft: fOutset.left ?? ''
         };
         const ornamentDefaults = {
             anchor: orn.anchor || 'top-start', width: orn.width ?? 38, height: orn.height ?? 26,
@@ -1360,6 +1363,13 @@ class AdminDashboard {
                                 <div class="form-group" style="flex:1;"><label>حشو أسفل (pad.bottom)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadBottom" value="${frameDefaults.padBottom}"></div>
                                 <div class="form-group" style="flex:1;"><label>حشو يسار (pad.left)</label><input type="text" inputmode="numeric" class="form-control" id="csFramePadLeft" value="${frameDefaults.padLeft}"></div>
                             </div>
+                            <p class="text-muted small" style="margin:6px 0;">بروز الإطار خارج حدود الصندوق لكل جهة (outset، px 0-20) — اختياري، لتصاميم فيها زخارف تتجاوز حافة الفقاعة عمداً. اتركها فارغة لإبقاء الإطار داخل حدوده كما هو.</p>
+                            <div style="display:flex;gap:8px;">
+                                <div class="form-group" style="flex:1;"><label>بروز أعلى (outset.top)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameOutsetTop" value="${frameDefaults.outsetTop}"></div>
+                                <div class="form-group" style="flex:1;"><label>بروز يمين (outset.right)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameOutsetRight" value="${frameDefaults.outsetRight}"></div>
+                                <div class="form-group" style="flex:1;"><label>بروز أسفل (outset.bottom)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameOutsetBottom" value="${frameDefaults.outsetBottom}"></div>
+                                <div class="form-group" style="flex:1;"><label>بروز يسار (outset.left)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameOutsetLeft" value="${frameDefaults.outsetLeft}"></div>
+                            </div>
 
                             <h4 style="margin:14px 0 8px;font-size:13px;color:#9ca3af;">زخرفة زاوية (اختياري)</h4>
                             <div class="form-group"><label>صورة الزخرفة (png/gif/webp، حتى 4MB)</label>
@@ -1424,6 +1434,9 @@ class AdminDashboard {
             const padTop = csNumOrUndef('#csFramePadTop'), padRight = csNumOrUndef('#csFramePadRight'),
                 padBottom = csNumOrUndef('#csFramePadBottom'), padLeft = csNumOrUndef('#csFramePadLeft');
             const hasPad = [padTop, padRight, padBottom, padLeft].some((v) => v !== undefined);
+            const outsetTop = csNumOrUndef('#csFrameOutsetTop'), outsetRight = csNumOrUndef('#csFrameOutsetRight'),
+                outsetBottom = csNumOrUndef('#csFrameOutsetBottom'), outsetLeft = csNumOrUndef('#csFrameOutsetLeft');
+            const hasOutset = [outsetTop, outsetRight, outsetBottom, outsetLeft].some((v) => v !== undefined);
             return {
                 slice: { top: csNum('#csFrameSliceTop'), right: csNum('#csFrameSliceRight'), bottom: csNum('#csFrameSliceBottom'), left: csNum('#csFrameSliceLeft') },
                 borderWidth: csNum('#csFrameBorderWidth'), padY: csNum('#csFramePadY'), padX: csNum('#csFramePadX'),
@@ -1431,6 +1444,7 @@ class AdminDashboard {
                 scale: csNumOrUndef('#csFrameScale'),
                 minWidth: csNumOrUndef('#csFrameMinWidth'),
                 pad: hasPad ? { top: padTop ?? 0, right: padRight ?? 0, bottom: padBottom ?? 0, left: padLeft ?? 0 } : undefined,
+                outset: hasOutset ? { top: outsetTop ?? 0, right: outsetRight ?? 0, bottom: outsetBottom ?? 0, left: outsetLeft ?? 0 } : undefined,
                 ornamentAnchor: modal.querySelector('#csOrnamentAnchor').value,
                 ornamentWidth: csNum('#csOrnamentWidth'), ornamentHeight: csNum('#csOrnamentHeight'),
                 ornamentOffsetX: csNum('#csOrnamentOffsetX'), ornamentOffsetY: csNum('#csOrnamentOffsetY'),
@@ -1449,7 +1463,7 @@ class AdminDashboard {
             if (!frameUrl) { previewFrame.contentWindow.bfApplyLive({}); return; }
             const f = readBubbleFrameFields();
             previewFrame.contentWindow.bfApplyLive({
-                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad },
+                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset },
                 ornament: (liveOrnamentObjectUrl || orn.url) ? {
                     url: liveOrnamentObjectUrl || orn.url,
                     anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY
@@ -1499,7 +1513,7 @@ class AdminDashboard {
                 // ✅ JSON.stringify يُسقِط مفاتيح undefined تلقائياً — scale/minWidth/pad الفارغة
                 // (لم تُملأ بالنموذج) لا تصل الخادم إطلاقاً، فيبقى مخطط Mongoose (default:undefined)
                 // يُطبَّق كما هو بدل تخزين قيمة فارغة فعلية
-                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad });
+                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset });
                 basePayload.ornament = JSON.stringify({ url: orn.url || null, anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY });
                 basePayload.reserveTop = f.reserveTop;
             }
