@@ -4375,7 +4375,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         </button>` : ''}
                         <button data-action="kick" class="room-profile-mgmt-btn">
                             <span class="room-profile-mgmt-icon" style="color:#f87171"><i class="fas fa-user-slash"></i></span>
-                            <span class="room-profile-mgmt-label">طرد</span>
+                            <!-- 🛡️ bf-v2 #3 (مراجعة): "طرد" كانت مُستخدَمة لحالتين مختلفتين فعلياً
+                                 (إنزال من المقعد فقط لو كان جالساً عبر host-kick-seat، أو طرد كامل
+                                 من الغرفة عبر host-kick-room لو لم يكن) بنفس التسمية — لا يوضّح
+                                 للمُستخدِم أن الأول لا يُخرجه من الغرفة، فقط من مقعده. التسمية الآن
+                                 تطابق الفعل الحقيقي الذي سيُنفَّذ عند هذا النقر تحديداً -->
+                            <span class="room-profile-mgmt-label">${isSeated ? 'إنزال من المقعد' : 'طرد'}</span>
                         </button>
                         ${currentRoomMyRole === 'host' ? `
                         <button data-action="mod" class="room-profile-mgmt-btn">
