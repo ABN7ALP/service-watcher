@@ -9437,13 +9437,15 @@ async function initDailyCheckin() {
     }
 }
 
-// ✅ شارة هدية واحدة بشبكة الأيام — نفس منطق coinIconHTML (أيقونة كوينز موحَّدة) للنوع coins،
-// نص فقط لـxp، واسم العنصر التجميلي (لا صورة فعلية — لا نملك CosmeticItem/ProfileFrame محمَّلة
-// بالعميل هنا لعرض صورتها، الاسم + عدد الأيام يكفيان بسياق نافذة صغيرة كهذي) لـcosmetic
+// ✅ شارة هدية واحدة بشبكة الأيام — أيقونة fa-coins المضمَّنة (لا صورة Cloudinary خام) للنوع
+// coins؛ coinIconHTML تعتمد صورة عن بُعد بلا أي احتياط فشل تحميل (نفس العلّة التي أُصلِحت
+// سابقاً لشارات الملف الشخصي — راجع fix/profile-sheet-images)، نص فقط لـxp، واسم العنصر
+// التجميلي (لا صورة فعلية — لا نملك CosmeticItem/ProfileFrame محمَّلة بالعميل هنا لعرض صورتها،
+// الاسم + عدد الأيام يكفيان بسياق نافذة صغيرة كهذي) لـcosmetic
 function dailyCheckinRewardHTML(reward) {
     if (!reward) return '';
     if (reward.type === 'xp') return `<span class="big xp">${reward.xpAmount || 0}</span><span class="lbl">XP</span>`;
-    if (reward.type === 'coins') return `<span class="ic">${coinIconHTML(22)}</span><span class="big coin">${(reward.coinsAmount || 0).toLocaleString('en-US')}</span>`;
+    if (reward.type === 'coins') return `<span class="ic"><i class="fas fa-coins" style="color:#fbbf24;font-size:20px"></i></span><span class="big coin">${(reward.coinsAmount || 0).toLocaleString('en-US')}</span>`;
     if (reward.type === 'cosmetic') {
         const typeLabel = reward.cosmeticType === 'frame' ? 'إطار' : (reward.cosmeticType === 'entrance' ? 'دخولية' : 'فقاعة');
         return `<span class="ic"><i class="fas fa-gift" style="color:#f0abfc;font-size:22px"></i></span><span class="lbl">${typeLabel} ${reward.cosmeticDays || 1} يوم</span>`;
@@ -9503,6 +9505,11 @@ function showDailyCheckinPopup(data) {
             localStorage.removeItem(DAILY_CHECKIN_DISMISS_LS_KEY);
             setDailyCheckinDot(false);
             await refreshUserData();
+            // ✅ مراجعة PR: إغلاق النافذة قبل إظهار التوست — topMostOpenSheetEl() (يستخدمها
+            // showBottomToast داخلياً لحساب موضع التوست) تفحص أي عنصر id ينتهي بـ"-modal" ما
+            // زال بالـDOM؛ لو استُدعي التوست قبل إزالة #daily-checkin-modal فستُحتسَب كـ"أعلى
+            // نافذة مفتوحة" خطأً فيُحسَب موضع التوست بالنسبة لها وهي بصدد الإزالة فوراً
+            closeDailyCheckinPopup();
             const rewardText = result.data.blocked
                 ? 'تم تسجيل حضورك — الكوينز محجوزة لحساب آخر مرتبط بجهازك'
                 : 'تم استلام هديتك بنجاح';

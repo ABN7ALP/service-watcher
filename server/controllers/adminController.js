@@ -1826,12 +1826,21 @@ exports.getCheckinConfig = async (req, res) => {
 exports.saveCheckinConfig = async (req, res) => {
   try {
     const DailyCheckinConfig = require('../models/DailyCheckinConfig');
+    const { validateCheckinRewardCaps } = require('../utils/dailyCheckinRewards');
     const { admin } = req;
     const updates = {};
     if (req.body.defaultCycle !== undefined) updates.defaultCycle = req.body.defaultCycle;
     if (req.body.campaigns !== undefined) updates.campaigns = req.body.campaigns;
     if (req.body.specialDays !== undefined) updates.specialDays = req.body.specialDays;
     if (req.body.popupReappearMinutes !== undefined) updates.popupReappearMinutes = req.body.popupReappearMinutes;
+
+    // 🛡️ مراجعة PR: سقف أمان على الكوينز — مكافأة واحدة ≤ 200، ومجموع كوينز كل خطة 7 أيام
+    // (الجدول الافتراضي، أو كل حملة بمفردها) ≤ 1000. يُرفَض الحفظ بالكامل برسالة عربية واضحة
+    // قبل أي findOneAndUpdate — لا حفظ جزئي متجاوز للسقف إطلاقاً
+    const capError = validateCheckinRewardCaps(updates);
+    if (capError) {
+      return res.status(400).json({ success: false, message: capError });
+    }
 
     const config = await DailyCheckinConfig.findOneAndUpdate(
       { singleton: 'singleton' }, updates, { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }

@@ -47,4 +47,63 @@ function resolveFullCycle(config, now, todayDayNumber) {
     return days;
 }
 
-module.exports = { isSameDamascusCalendarDay, resolveDailyCheckinReward, resolveFullCycle };
+// 🛡️ مراجعة PR: سقف أمان على الكوينز — لا تحقّق Mongoose وحده (الحد الأقصى بالمخطط فضفاض
+// عمداً للتوافق الرجعي) بل قاعدة عمل صريحة تُرفَض برسالة عربية واضحة عند الحفظ من الأدمن:
+// مكافأة واحدة لا تتجاوز 200 كوينز، ومجموع كوينز خطة كاملة (7 أيام) لا يتجاوز 1000. يفحص
+// الجدول الافتراضي وكل حملة (كل منهما "خطة" 7 أيام مستقلة) + كل يوم خاص (مكافأة مفردة، يخضع
+// فقط لسقف الـ200 الفردي، لا لسقف المجموع — ليس "خطة" سبعة أيام أصلاً)
+const MAX_COINS_PER_REWARD = 200;
+const MAX_COINS_PER_PLAN = 1000;
+
+function validateRewardCoinsCap(reward, contextLabel) {
+    if (!reward || reward.type !== 'coins') return null;
+    const amount = Number(reward.coinsAmount) || 0;
+    if (amount > MAX_COINS_PER_REWARD) {
+        return `${contextLabel}: مكافأة الكوينز (${amount}) تتجاوز الحد الأقصى المسموح لكل مكافأة (${MAX_COINS_PER_REWARD})`;
+    }
+    return null;
+}
+
+function validatePlanCoinsCap(rewards, planLabel) {
+    const total = (rewards || []).reduce((sum, r) => sum + (r && r.type === 'coins' ? (Number(r.coinsAmount) || 0) : 0), 0);
+    if (total > MAX_COINS_PER_PLAN) {
+        return `${planLabel}: مجموع كوينز الخطة (${total}) يتجاوز الحد الأقصى المسموح لكل خطة 7 أيام (${MAX_COINS_PER_PLAN})`;
+    }
+    return null;
+}
+
+// ✅ نقطة التحقّق الوحيدة المستدعاة من adminController.saveCheckinConfig قبل أي حفظ — تُعيد
+// أول رسالة خطأ عربية تصادفها (null لو كل شيء ضمن الحدود)، تفحص الجدول الافتراضي وكل حملة
+// (سقف فردي + سقف مجموع لكل منهما) وكل يوم خاص (سقف فردي فقط)
+function validateCheckinRewardCaps({ defaultCycle, campaigns, specialDays }) {
+    if (defaultCycle) {
+        for (const r of defaultCycle) {
+            const err = validateRewardCoinsCap(r, 'الجدول الافتراضي');
+            if (err) return err;
+        }
+        const planErr = validatePlanCoinsCap(defaultCycle, 'الجدول الافتراضي');
+        if (planErr) return planErr;
+    }
+    if (campaigns) {
+        for (const c of campaigns) {
+            for (const r of (c.rewards || [])) {
+                const err = validateRewardCoinsCap(r, `حملة "${c.name}"`);
+                if (err) return err;
+            }
+            const planErr = validatePlanCoinsCap(c.rewards, `حملة "${c.name}"`);
+            if (planErr) return planErr;
+        }
+    }
+    if (specialDays) {
+        for (const d of specialDays) {
+            const err = validateRewardCoinsCap(d.reward, `يوم خاص "${d.label || ''}"`);
+            if (err) return err;
+        }
+    }
+    return null;
+}
+
+module.exports = {
+    isSameDamascusCalendarDay, resolveDailyCheckinReward, resolveFullCycle,
+    validateCheckinRewardCaps, MAX_COINS_PER_REWARD, MAX_COINS_PER_PLAN
+};

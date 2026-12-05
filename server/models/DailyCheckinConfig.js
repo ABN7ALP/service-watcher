@@ -73,14 +73,19 @@ const dailyCheckinConfigSchema = new mongoose.Schema({
 dailyCheckinConfigSchema.index({ singleton: 1 }, { unique: true });
 dailyCheckinConfigSchema.add({ singleton: { type: String, default: 'singleton' } });
 
+// 🛡️ مراجعة PR: الجدول الافتراضي المبدئي كان كوينز متصاعدة حتى 500 — يتجاوز سقف الأمان
+// الجديد (200/مكافأة، 1000/دورة كاملة، راجع validateCheckinRewardCaps بـadminController.js)
+// بمراحل. الافتراضي الآمن الآن: XP لأغلب الأيام، كوينز صغيرة (20-50) فقط باليومين 6-7 —
+// لا عنصر تجميلي افتراضي هنا (لا معرّف CosmeticItem/ProfileFrame حقيقي معروف وقت البذر
+// التلقائي؛ الأدمن يضيف مكافأة تجميلية بنفسه من الواجهة متى توفّر عنصر فعلي لربطه)
 const DEFAULT_CYCLE_SEED = [
     { type: 'xp', xpAmount: 50 },
     { type: 'xp', xpAmount: 80 },
-    { type: 'coins', coinsAmount: 100 },
+    { type: 'xp', xpAmount: 100 },
     { type: 'xp', xpAmount: 120 },
-    { type: 'coins', coinsAmount: 200 },
     { type: 'xp', xpAmount: 150 },
-    { type: 'coins', coinsAmount: 500, label: 'جائزة الأسبوع' }
+    { type: 'coins', coinsAmount: 20 },
+    { type: 'coins', coinsAmount: 50, label: 'جائزة الأسبوع' }
 ];
 
 // ✅ نقطة الدخول الوحيدة — تُنشئ المستند الوحيد بإعدادات افتراضية معقولة لو غاب تماماً (أول

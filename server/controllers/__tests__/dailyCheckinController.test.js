@@ -15,7 +15,7 @@ const walletService = require('../../utils/walletService');
 const linkageService = require('../../utils/linkageService');
 const experienceManager = require('../../utils/experienceManager');
 const dailyCheckinController = require('../dailyCheckinController');
-const { resolveDailyCheckinReward, resolveFullCycle } = require('../../utils/dailyCheckinRewards');
+const { resolveDailyCheckinReward, resolveFullCycle, validateCheckinRewardCaps } = require('../../utils/dailyCheckinRewards');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-daily-checkin';
 
@@ -108,6 +108,70 @@ describe('resolveFullCycle — يوم خاص يُطبَّق فقط على خان
         [1, 2, 4, 5, 6, 7].forEach((dayNum) => {
             expect(days.find((d) => d.day === dayNum).source).toBe('campaign');
         });
+    });
+});
+
+describe('validateCheckinRewardCaps — سقف أمان الكوينز (مراجعة PR: مكافأة ≤200، خطة 7 أيام ≤1000)', () => {
+    const xp = { type: 'xp', xpAmount: 50 };
+
+    test('يرفض الجدول الافتراضي لو مكافأة واحدة > 200 كوينز', () => {
+        const defaultCycle = [...Array(6).fill(xp), { type: 'coins', coinsAmount: 201 }];
+        const err = validateCheckinRewardCaps({ defaultCycle });
+        expect(err).toMatch(/الجدول الافتراضي/);
+        expect(err).toMatch(/201/);
+        expect(err).toMatch(/200/);
+    });
+
+    test('يقبل مكافأة كوينز = 200 بالضبط (الحد نفسه مسموح)', () => {
+        const defaultCycle = [...Array(6).fill(xp), { type: 'coins', coinsAmount: 200 }];
+        expect(validateCheckinRewardCaps({ defaultCycle })).toBeNull();
+    });
+
+    test('يرفض الجدول الافتراضي لو مجموع الكوينز بالخطة كلها > 1000 حتى لو كل مكافأة منفردة ≤ 200', () => {
+        const defaultCycle = [
+            { type: 'coins', coinsAmount: 150 }, { type: 'coins', coinsAmount: 150 },
+            { type: 'coins', coinsAmount: 150 }, { type: 'coins', coinsAmount: 150 },
+            { type: 'coins', coinsAmount: 150 }, { type: 'coins', coinsAmount: 150 },
+            { type: 'coins', coinsAmount: 150 }
+        ];
+        const err = validateCheckinRewardCaps({ defaultCycle });
+        expect(err).toMatch(/الجدول الافتراضي/);
+        expect(err).toMatch(/1050/);
+        expect(err).toMatch(/1000/);
+    });
+
+    test('يرفض حملة لو مكافأة واحدة بها > 200 كوينز، برسالة تذكر اسم الحملة', () => {
+        const campaigns = [{
+            name: 'رمضان', from: new Date('2026-01-01'), to: new Date('2026-01-31'),
+            rewards: [...Array(6).fill(xp), { type: 'coins', coinsAmount: 500 }]
+        }];
+        const err = validateCheckinRewardCaps({ campaigns });
+        expect(err).toMatch(/رمضان/);
+        expect(err).toMatch(/500/);
+    });
+
+    test('يرفض حملة لو مجموع كوينز الخطة > 1000', () => {
+        const campaigns = [{
+            name: 'العيد', from: new Date('2026-01-01'), to: new Date('2026-01-31'),
+            rewards: Array(7).fill({ type: 'coins', coinsAmount: 180 })
+        }];
+        const err = validateCheckinRewardCaps({ campaigns });
+        expect(err).toMatch(/العيد/);
+        expect(err).toMatch(/1260/);
+    });
+
+    test('يرفض يوم خاص لو مكافأته > 200 كوينز (سقف فردي فقط، لا سقف مجموع ليوم مفرد)', () => {
+        const specialDays = [{ date: new Date('2026-03-20'), label: 'عيد الفطر', reward: { type: 'coins', coinsAmount: 5000 } }];
+        const err = validateCheckinRewardCaps({ specialDays });
+        expect(err).toMatch(/عيد الفطر/);
+        expect(err).toMatch(/5000/);
+    });
+
+    test('يقبل جدول/حملة/يوم خاص كلهم ضمن الحدود معاً', () => {
+        const defaultCycle = [...Array(5).fill(xp), { type: 'coins', coinsAmount: 20 }, { type: 'coins', coinsAmount: 50 }];
+        const campaigns = [{ name: 'رمضان', from: new Date(), to: new Date(), rewards: [...Array(5).fill(xp), { type: 'coins', coinsAmount: 30 }, { type: 'coins', coinsAmount: 40 }] }];
+        const specialDays = [{ date: new Date(), reward: { type: 'coins', coinsAmount: 150 } }];
+        expect(validateCheckinRewardCaps({ defaultCycle, campaigns, specialDays })).toBeNull();
     });
 });
 
