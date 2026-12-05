@@ -7,7 +7,9 @@ const LEDGER_WALLETS = ['coins_paid', 'coins_bonus', 'beans_w', 'beans_p', 'usd_
 const LEDGER_TYPES = [
     'deposit', 'withdraw', 'refund', 'gift_send', 'gift_receive', 'redeem', 'bonus',
     'opening_balance', 'adjustment', 'agent_transfer', 'custom_gift_fee', 'custom_gift_refund',
-    'coin_purchase', 'frame_purchase', 'pk_reward', 'fan_club_join', 'purchase', 'agent_inventory_topup'
+    'coin_purchase', 'frame_purchase', 'pk_reward', 'fan_club_join', 'purchase', 'agent_inventory_topup',
+    // ✅ feat/daily-checkin: مكافأة كوينز من هدية الدخول اليومي
+    'daily_checkin'
 ];
 
 const ledgerEntrySchema = new mongoose.Schema({

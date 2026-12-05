@@ -117,6 +117,6 @@ const addGiftExperience = async (io, userId, coinsSpent, role = 'sender') => {
 };
 
 module.exports = {
-    addExperience, calculateRequiredXp, addGiftExperience,
+    addExperience, calculateRequiredXp, addGiftExperience, grantGiftXp,
     REQUIRED_XP_PER_LEVEL, GIFT_XP_SENDER_DIVISOR
 };

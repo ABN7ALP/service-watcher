@@ -90,6 +90,9 @@ router.get('/cosmetics', adminController.getCosmetics);
 router.post('/cosmetics', cosmeticAssetUpload, adminController.saveCosmetic);
 router.put('/cosmetics/:itemId', cosmeticAssetUpload, adminController.saveCosmetic);
 router.delete('/cosmetics/:itemId', adminController.deleteCosmetic);
+// ✅ feat/daily-checkin: إعدادات هدايا الدخول اليومي (مستند واحد — جدول افتراضي/حملات/أيام خاصة)
+router.get('/checkin-config', adminController.getCheckinConfig);
+router.put('/checkin-config', adminController.saveCheckinConfig);
 
 // ✅ استوديو الإطارات — frameAssetUpload (multer) فقط على create/update (الوحيدان اللذان قد
 // يحملان ملفاً مرفوعاً)؛ delete حذف ناعم بلا ملف، list بلا ملف
