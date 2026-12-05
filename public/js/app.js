@@ -9394,7 +9394,143 @@ setTimeout(() => {
     // هنا) — بهذا يكون جاهزاً بالكاش غالباً حتى عند أول فتح فعلي لأي نافذة هدية بالجلسة، لا فقط
     // الفتحات اللاحقة. فشل التحميل المسبق صامت تماماً (كل نافذة هدية ستحاول الجلب بنفسها لاحقاً)
     getGiftShopCatalog().catch(() => {});
+
+    // ✅ feat/daily-checkin: نفس فلسفة الأسطر أعلاه — فحص حالة الدخول اليومي فور فتح الموقع/
+    // التطبيق (لا فقط أول تحميل) كي تظهر النافذة أو تبقى النقطة الحمراء بحسب قاعدة إعادة الظهور
+    initDailyCheckin().catch(() => {});
 })();
+
+// =====================================================
+// ✅ feat/daily-checkin: نافذة هدية الدخول اليومي — تظهر عند كل فتح للتطبيق ما دام اليوم لم
+// يُستلَم بعد. إغلاقها بـ× يخفيها لهذي الجلسة + نقطة حمراء على أيقونة الهدايا، وتعود فقط لو
+// مرّت مدة (قابلة للضبط من الأدمن) منذ آخر إغلاق. بعد الاستلام تختفي حتى يوم دمشق التالي —
+// localStorage هنا (lastDismissedAt) اختيار متعمَّد: قيمة محلية بحتة خاصة بهذا المتصفح فقط
+// (لا حالة مشتركة تحتاج خادماً)، تنجو من إغلاق التبويب بعكس متغيّر بالذاكرة فقط
+// =====================================================
+const DAILY_CHECKIN_DISMISS_LS_KEY = 'dailyCheckinLastDismissedAt';
+
+async function fetchDailyCheckinStatus() {
+    const response = await fetch('/api/checkin/status', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!response.ok) throw new Error('فشل جلب حالة الدخول اليومي');
+    const result = await response.json();
+    if (result.status !== 'success') throw new Error('فشل جلب حالة الدخول اليومي');
+    return result.data;
+}
+
+function setDailyCheckinDot(visible) {
+    const dot = document.getElementById('daily-checkin-dot');
+    if (dot) dot.hidden = !visible;
+}
+
+async function initDailyCheckin() {
+    const data = await fetchDailyCheckinStatus();
+    if (data.alreadyClaimedToday) { setDailyCheckinDot(false); return; }
+
+    const lastDismissedRaw = localStorage.getItem(DAILY_CHECKIN_DISMISS_LS_KEY);
+    const lastDismissedAt = lastDismissedRaw ? parseInt(lastDismissedRaw, 10) : null;
+    const minutesSinceDismiss = lastDismissedAt ? (Date.now() - lastDismissedAt) / 60000 : Infinity;
+
+    if (!lastDismissedAt || minutesSinceDismiss >= data.popupReappearMinutes) {
+        showDailyCheckinPopup(data);
+    } else {
+        setDailyCheckinDot(true);
+    }
+}
+
+// ✅ شارة هدية واحدة بشبكة الأيام — أيقونة fa-coins المضمَّنة (لا صورة Cloudinary خام) للنوع
+// coins؛ coinIconHTML تعتمد صورة عن بُعد بلا أي احتياط فشل تحميل (نفس العلّة التي أُصلِحت
+// سابقاً لشارات الملف الشخصي — راجع fix/profile-sheet-images)، نص فقط لـxp، واسم العنصر
+// التجميلي (لا صورة فعلية — لا نملك CosmeticItem/ProfileFrame محمَّلة بالعميل هنا لعرض صورتها،
+// الاسم + عدد الأيام يكفيان بسياق نافذة صغيرة كهذي) لـcosmetic
+function dailyCheckinRewardHTML(reward) {
+    if (!reward) return '';
+    if (reward.type === 'xp') return `<span class="big xp">${reward.xpAmount || 0}</span><span class="lbl">XP</span>`;
+    if (reward.type === 'coins') return `<span class="ic"><i class="fas fa-coins" style="color:#fbbf24;font-size:20px"></i></span><span class="big coin">${(reward.coinsAmount || 0).toLocaleString('en-US')}</span>`;
+    if (reward.type === 'cosmetic') {
+        const typeLabel = reward.cosmeticType === 'frame' ? 'إطار' : (reward.cosmeticType === 'entrance' ? 'دخولية' : 'فقاعة');
+        return `<span class="ic"><i class="fas fa-gift" style="color:#f0abfc;font-size:22px"></i></span><span class="lbl">${typeLabel} ${reward.cosmeticDays || 1} يوم</span>`;
+    }
+    return '';
+}
+
+function closeDailyCheckinPopup() {
+    document.getElementById('daily-checkin-modal')?.remove();
+}
+
+function showDailyCheckinPopup(data) {
+    document.getElementById('daily-checkin-modal')?.remove();
+    const theme = data.theme;
+    const modal = document.createElement('div');
+    modal.id = 'daily-checkin-modal';
+    modal.className = 'fixed inset-0 bg-black/60 z-[400] flex items-center justify-center p-4';
+    const themeStyle = theme ? `style="--dc-t1:${theme.themeColors?.primary || '#3b1d68'};--dc-t2:${theme.themeColors?.secondary || '#1c1233'}"` : '';
+    modal.innerHTML = `
+        <div class="daily-checkin-modal-card" ${themeStyle}>
+            <button type="button" id="daily-checkin-close-btn" class="daily-checkin-close-btn">×</button>
+            <p class="daily-checkin-header">${theme ? escapeHtml(theme.title || theme.name) : 'الدخول اليومي'}<small>استلم هديتك اليوم</small></p>
+            <p class="daily-checkin-streak">اليوم ${data.currentDay} من 7</p>
+            <div class="daily-checkin-days">
+                ${data.cycle.map((d) => `
+                    <div class="daily-checkin-day ${d.claimed ? 'claimed' : ''} ${d.isToday ? 'today' : ''} ${d.day === 7 ? 'd7' : ''}">
+                        ${d.source === 'special' ? '<span class="daily-checkin-special">خاص</span>' : ''}
+                        <span class="n">يوم ${d.day}</span>
+                        <span class="ic-wrap">${dailyCheckinRewardHTML(d.reward)}</span>
+                    </div>
+                `).join('')}
+            </div>
+            <button type="button" id="daily-checkin-claim-btn" class="daily-checkin-claim-btn" ${data.alreadyClaimedToday ? 'disabled' : ''}>استلام الهدية</button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    document.getElementById('daily-checkin-close-btn').addEventListener('click', () => {
+        localStorage.setItem(DAILY_CHECKIN_DISMISS_LS_KEY, String(Date.now()));
+        setDailyCheckinDot(true);
+        closeDailyCheckinPopup();
+    });
+
+    document.getElementById('daily-checkin-claim-btn').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+            const response = await fetch('/api/checkin/claim', {
+                method: 'POST', headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const result = await response.json();
+            if (!response.ok || result.status !== 'success') {
+                showNotification(result.message || 'تعذّر الاستلام', 'error');
+                btn.disabled = false;
+                return;
+            }
+            localStorage.removeItem(DAILY_CHECKIN_DISMISS_LS_KEY);
+            setDailyCheckinDot(false);
+            await refreshUserData();
+            // ✅ مراجعة PR: إغلاق النافذة قبل إظهار التوست — topMostOpenSheetEl() (يستخدمها
+            // showBottomToast داخلياً لحساب موضع التوست) تفحص أي عنصر id ينتهي بـ"-modal" ما
+            // زال بالـDOM؛ لو استُدعي التوست قبل إزالة #daily-checkin-modal فستُحتسَب كـ"أعلى
+            // نافذة مفتوحة" خطأً فيُحسَب موضع التوست بالنسبة لها وهي بصدد الإزالة فوراً
+            closeDailyCheckinPopup();
+            const rewardText = result.data.blocked
+                ? 'تم تسجيل حضورك — الكوينز محجوزة لحساب آخر مرتبط بجهازك'
+                : 'تم استلام هديتك بنجاح';
+            showNotification(rewardText, result.data.blocked ? 'warning' : 'success');
+            closeDailyCheckinPopup();
+        } catch (error) {
+            console.error('[DAILY CHECKIN] claim error:', error);
+            showNotification('خطأ في الاتصال بالخادم', 'error');
+            btn.disabled = false;
+        }
+    });
+}
+
+document.getElementById('daily-checkin-gift-btn')?.addEventListener('click', async () => {
+    try {
+        const data = await fetchDailyCheckinStatus();
+        showDailyCheckinPopup(data);
+    } catch (error) {
+        console.error('[DAILY CHECKIN] manual open error:', error);
+    }
+});
 
 // --- ✅ إضافة عرض البيانات الجديدة ---
 // --- ✅ إضافة عرض البيانات الجديدة (النسخة المحسّنة) ---

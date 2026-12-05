@@ -38,6 +38,12 @@
                         <img src="https://res.cloudinary.com/dntlt5xry/image/upload/v1791022522/black_coin_icon.png" class="coin-icon-img" style="width:15px;height:15px" alt=""> <span id="coins" class="font-bold whitespace-nowrap">0</span>
                         <button id="buy-coins-btn" class="bg-yellow-500 hover:bg-yellow-600 text-white w-5 h-5 md:w-6 md:h-6 min-w-[20px] rounded-full flex items-center justify-center transition-transform hover:scale-110 flex-shrink-0 p-0 aspect-square" title="شحن كوينزات"><i class="fas fa-plus text-[9px] md:text-xs"></i></button>
                     </div>
+                    <!-- ✅ feat/daily-checkin: أيقونة هدية الدخول اليومي + نقطة حمراء (تظهر بعد إغلاق
+                         النافذة بـ× إلى حين إعادة ظهورها تلقائياً، راجع checkinPopup بـapp.js) -->
+                    <button id="daily-checkin-gift-btn" class="relative bg-gray-200 dark:bg-gray-700 w-7 h-7 md:w-8 md:h-8 rounded-full flex items-center justify-center flex-shrink-0" title="هدية الدخول اليومي">
+                        <i class="fas fa-gift text-pink-500 text-xs md:text-sm"></i>
+                        <span id="daily-checkin-dot" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 border border-white dark:border-gray-800" hidden></span>
+                    </button>
                 </div>
             </header>
 
