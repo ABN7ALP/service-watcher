@@ -1987,6 +1987,22 @@ class AdminDashboard {
         return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
+    // 🛡️ fix/popup-admin-room-dates: toDatetimeLocalValue أعلاه تقرأ المنطقة الزمنية المحلية
+    // لمتصفح الأدمن نفسه (getHours/getMonth محلية) — لو كان متصفحه بمنطقة غير دمشق فالقيمة
+    // المعروضة تختلف عمّا اختاره فعلياً (نفس العلّة بالضبط لو كان خادم Node بمنطقة غير دمشق
+    // يُفسِّر القيمة المُرسَلة إليه). نوافذ الإعلانات صراحةً توقيت دمشق دوماً (راجع
+    // damascusTime.js بالخادم، نفس المعادلة +3 ساعات ثابتة هنا بالعميل لضمان جولة ذهاب-إياب
+    // متطابقة بصرف النظر عن منطقة متصفح الأدمن)
+    toDamascusDatetimeLocalValue(date) {
+        if (!date) return '';
+        const DAMASCUS_OFFSET_MS = 3 * 60 * 60 * 1000;
+        const d = new Date(date);
+        if (Number.isNaN(d.getTime())) return '';
+        const damascus = new Date(d.getTime() + DAMASCUS_OFFSET_MS);
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${damascus.getUTCFullYear()}-${pad(damascus.getUTCMonth() + 1)}-${pad(damascus.getUTCDate())}T${pad(damascus.getUTCHours())}:${pad(damascus.getUTCMinutes())}`;
+    }
+
     showAnnouncementPopupFormModal(popup = null) {
         const isEdit = !!popup;
         const action = popup?.action || { type: 'none', targetId: '' };
@@ -2012,7 +2028,7 @@ class AdminDashboard {
                             </select>
                         </div>
                         <div class="form-group" id="apTargetGroup" style="${['room', 'profile'].includes(action.type) ? '' : 'display:none;'}">
-                            <label>معرّف الهدف (معرّف الغرفة، أو معرّف/رقم الملف الشخصي)</label>
+                            <label>معرّف الهدف (رقم الغرفة الظاهر بالتطبيق أو معرّفها الكامل، أو معرّف/رقم الملف الشخصي)</label>
                             <input type="text" class="form-control" id="apTargetId" value="${escapeHtml(action.targetId || '')}">
                         </div>
                         <div class="form-group" id="apButtonLabelGroup" style="${action.type === 'none' ? 'display:none;' : ''}">
@@ -2028,8 +2044,8 @@ class AdminDashboard {
                             </select>
                         </div>
                         <div style="display:flex;gap:8px;">
-                            <div class="form-group" style="flex:1;"><label>من</label><input type="datetime-local" class="form-control" id="apFrom" value="${this.toDatetimeLocalValue(popup?.from) || this.toDatetimeLocalValue(new Date())}"></div>
-                            <div class="form-group" style="flex:1;"><label>إلى</label><input type="datetime-local" class="form-control" id="apTo" value="${this.toDatetimeLocalValue(popup?.to)}"></div>
+                            <div class="form-group" style="flex:1;"><label>من (بتوقيت دمشق)</label><input type="datetime-local" class="form-control" id="apFrom" value="${this.toDamascusDatetimeLocalValue(popup?.from) || this.toDamascusDatetimeLocalValue(new Date())}"></div>
+                            <div class="form-group" style="flex:1;"><label>إلى (بتوقيت دمشق)</label><input type="datetime-local" class="form-control" id="apTo" value="${this.toDamascusDatetimeLocalValue(popup?.to)}"></div>
                         </div>
                         <div class="form-group"><label>تكرار الظهور</label>
                             <select class="form-control" id="apFrequency">

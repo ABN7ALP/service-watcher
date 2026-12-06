@@ -11,6 +11,16 @@ const AdminLog = require('../models/AdminLog');
 const { pickEligiblePopup } = require('../utils/announcementPopupEligibility');
 const { parsePagination } = require('../utils/queryHelpers');
 const { ACTION_TYPES, ACTION_TYPES_REQUIRING_TARGET, AUDIENCE_TYPES, FREQUENCY_TYPES } = require('../models/AnnouncementPopup');
+const { parseDamascusDatetimeLocal } = require('../utils/damascusTime');
+
+// 🛡️ fix/popup-admin-room-dates: input[type=datetime-local] الخام ("2026-12-06T15:00"، بلا Z)
+// يُفسَّر بتوقيت دمشق صراحة؛ أي صيغة أخرى (تاريخ فقط، أو ISO بمنطقة زمنية صريحة) تتابع لـ
+// `new Date(value)` العادي كما كانت دوماً (راجع damascusTime.js)
+function parseAnnouncementDate(value) {
+    if (value instanceof Date) return value;
+    if (!value) return null;
+    return parseDamascusDatetimeLocal(value) || new Date(value);
+}
 
 // =====================================================
 // ✅ جهة المستخدم
@@ -77,10 +87,20 @@ async function validateActionTarget(action) {
     if (!targetId) return type === 'room' ? 'معرّف الغرفة مطلوب' : 'معرّف الملف الشخصي مطلوب';
 
     if (type === 'room') {
-        if (!/^[0-9a-fA-F]{24}$/.test(targetId)) return 'معرّف الغرفة غير صالح';
+        // 🛡️ fix/popup-admin-room-dates: الأدمن يرى/ينسخ غالباً رقم الغرفة العام القصير
+        // (roomCode، 6 أرقام — ما يُعرَض فعلياً بالعميل كـ"ID: 263216") لا معرّف Mongo الخام،
+        // فيُرفَض دوماً رغم صحته فعلياً. نقبل الصيغتين هنا ونحسمه بالخادم، لكن القيمة المحفوظة
+        // بالنهاية تبقى _id الحقيقي دوماً (لا roomCode) — مسار فتح الغرفة بالعميل
+        // (`/room/${action.targetId}` بـapp.js → getRoomById) يتطلّب معرّف Mongo حصراً
         const VoiceRoom = require('../models/VoiceRoom');
-        const exists = await VoiceRoom.exists({ _id: targetId });
-        if (!exists) return 'الغرفة المحدَّدة غير موجودة';
+        const isMongoId = /^[0-9a-fA-F]{24}$/.test(targetId);
+        const isRoomCode = /^\d{4,}$/.test(targetId);
+        if (!isMongoId && !isRoomCode) return 'معرّف الغرفة غير صالح';
+        const room = isMongoId
+            ? await VoiceRoom.findById(targetId).select('_id')
+            : await VoiceRoom.findOne({ roomCode: targetId }).select('_id');
+        if (!room) return 'الغرفة المحدَّدة غير موجودة';
+        action.targetId = room._id.toString();
         return null;
     }
 
@@ -142,8 +162,8 @@ exports.adminCreatePopup = async (req, res) => {
             return res.status(400).json({ success: false, message: 'تكرار الظهور غير صالح' });
         }
 
-        const from = req.body.from ? new Date(req.body.from) : null;
-        const to = req.body.to ? new Date(req.body.to) : null;
+        const from = req.body.from ? parseAnnouncementDate(req.body.from) : null;
+        const to = req.body.to ? parseAnnouncementDate(req.body.to) : null;
         if (!from || isNaN(from.getTime()) || !to || isNaN(to.getTime())) {
             return res.status(400).json({ success: false, message: 'تاريخا البداية والنهاية مطلوبان وبصيغة صحيحة' });
         }
@@ -203,8 +223,8 @@ exports.adminUpdatePopup = async (req, res) => {
             return res.status(400).json({ success: false, message: 'تكرار الظهور غير صالح' });
         }
 
-        const from = req.body.from !== undefined ? new Date(req.body.from) : popup.from;
-        const to = req.body.to !== undefined ? new Date(req.body.to) : popup.to;
+        const from = req.body.from !== undefined ? parseAnnouncementDate(req.body.from) : popup.from;
+        const to = req.body.to !== undefined ? parseAnnouncementDate(req.body.to) : popup.to;
         if (isNaN(from.getTime()) || isNaN(to.getTime())) {
             return res.status(400).json({ success: false, message: 'تاريخا البداية والنهاية غير صالحين' });
         }
