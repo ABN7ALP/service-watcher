@@ -206,16 +206,32 @@ describe('validateActionTarget', () => {
         expect(await announcementPopupController.validateActionTarget({ type: 'room', targetId: 'not-a-valid-id' })).toMatch(/معرّف الغرفة غير صالح/);
     });
 
-    test('room: مرفوض لو الغرفة غير موجودة فعلياً', async () => {
-        jest.spyOn(VoiceRoom, 'exists').mockResolvedValue(null);
+    test('room: مرفوض لو الغرفة غير موجودة فعلياً (معرّف Mongo)', async () => {
+        jest.spyOn(VoiceRoom, 'findById').mockReturnValue({ select: () => Promise.resolve(null) });
         const err = await announcementPopupController.validateActionTarget({ type: 'room', targetId: '507f1f77bcf86cd799439011' });
         expect(err).toMatch(/الغرفة المحدَّدة غير موجودة/);
     });
 
-    test('room: مقبول لو الغرفة موجودة فعلياً', async () => {
-        jest.spyOn(VoiceRoom, 'exists').mockResolvedValue({ _id: '507f1f77bcf86cd799439011' });
-        const err = await announcementPopupController.validateActionTarget({ type: 'room', targetId: '507f1f77bcf86cd799439011' });
-        expect(err).toBeNull();
+    test('room: مقبول لو الغرفة موجودة فعلياً بمعرّف Mongo — targetId يبقى كما هو', async () => {
+        jest.spyOn(VoiceRoom, 'findById').mockReturnValue({ select: () => Promise.resolve({ _id: '507f1f77bcf86cd799439011' }) });
+        const action = { type: 'room', targetId: '507f1f77bcf86cd799439011' };
+        expect(await announcementPopupController.validateActionTarget(action)).toBeNull();
+        expect(action.targetId).toBe('507f1f77bcf86cd799439011');
+    });
+
+    // 🛡️ fix/popup-admin-room-dates: الأدمن غالباً ينسخ رقم الغرفة العام القصير (roomCode) الذي
+    // يراه فعلياً بالتطبيق، لا معرّف Mongo الخام — يجب قبوله وحسمه لنفس الغرفة بالخادم
+    test('room: مقبول برقم الغرفة العام (roomCode) — ويُطبَّع targetId إلى معرّف Mongo الحقيقي', async () => {
+        jest.spyOn(VoiceRoom, 'findOne').mockReturnValue({ select: () => Promise.resolve({ _id: '507f1f77bcf86cd799439099' }) });
+        const action = { type: 'room', targetId: '263216' };
+        expect(await announcementPopupController.validateActionTarget(action)).toBeNull();
+        expect(action.targetId).toBe('507f1f77bcf86cd799439099');
+    });
+
+    test('room: مرفوض لو roomCode غير موجود فعلياً', async () => {
+        jest.spyOn(VoiceRoom, 'findOne').mockReturnValue({ select: () => Promise.resolve(null) });
+        const err = await announcementPopupController.validateActionTarget({ type: 'room', targetId: '999999' });
+        expect(err).toMatch(/الغرفة المحدَّدة غير موجودة/);
     });
 
     test('profile: مقبول بمعرّف Mongo حقيقي موجود', async () => {
@@ -302,6 +318,39 @@ describe('adminCreatePopup — نافذة نصية بلا صورة', () => {
         await announcementPopupController.adminCreatePopup(req, res);
 
         expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ buttonLabel: 'اذهب' }));
+    });
+
+    // 🛡️ fix/popup-admin-room-dates: input[type=datetime-local] الخام ("2026-12-06T15:00"، بلا
+    // Z) يجب أن يُفسَّر بتوقيت دمشق صراحة (UTC+3) — لا بتوقيت عملية Node المحلية. "15:00" دمشق
+    // = "12:00" UTC حقيقية
+    test('from/to بصيغة datetime-local خام تُفسَّر بتوقيت دمشق (UTC+3)، لا توقيت الخادم المحلي', async () => {
+        const AdminLog = require('../../models/AdminLog');
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+        const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p1', title: '', audience: 'all' });
+
+        const { req, res } = makeReqRes({
+            action: { type: 'none' }, from: '2026-12-06T15:00', to: '2026-12-07T15:00'
+        });
+        await announcementPopupController.adminCreatePopup(req, res);
+
+        const savedArgs = createSpy.mock.calls[0][0];
+        expect(savedArgs.from.toISOString()).toBe('2026-12-06T12:00:00.000Z');
+        expect(savedArgs.to.toISOString()).toBe('2026-12-07T12:00:00.000Z');
+    });
+
+    // ✅ صيغة تاريخ فقط (بلا وقت) أو ISO صريح المنطقة (Z) تستمر تُفسَّر كالسابق — لا تغيير بالسلوك
+    // القديم لمن يرسل تاريخاً كاملاً بدقّة (الاختبارات الأخرى بهذا الملف تعتمد عليه)
+    test('from/to بصيغة تاريخ فقط (بلا وقت) يبقى يُفسَّر كـ new Date() العادي', async () => {
+        const AdminLog = require('../../models/AdminLog');
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+        const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p1', title: '', audience: 'all' });
+
+        const { req, res } = makeReqRes({ action: { type: 'none' }, from: '2026-01-01', to: '2026-12-31' });
+        await announcementPopupController.adminCreatePopup(req, res);
+
+        const savedArgs = createSpy.mock.calls[0][0];
+        expect(savedArgs.from.toISOString()).toBe(new Date('2026-01-01').toISOString());
+        expect(savedArgs.to.toISOString()).toBe(new Date('2026-12-31').toISOString());
     });
 });
 
