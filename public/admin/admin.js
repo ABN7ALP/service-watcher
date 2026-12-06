@@ -1784,10 +1784,21 @@ class AdminDashboard {
             const audienceLabel = { all: 'الجميع', new_accounts: 'حسابات جديدة (<7 أيام)', female: 'إناث', male: 'ذكور' };
             const frequencyLabel = { once_per_user: 'مرة واحدة لكل مستخدم', once_per_day: 'مرة واحدة باليوم' };
             const actionLabel = { none: 'بلا إجراء', room: 'فتح غرفة', profile: 'فتح ملف شخصي', shop: 'المتجر', recharge: 'الشحن', fanclub: 'نادي المعجبين' };
+            // 🛡️ طلب صريح (مراجعة PR #175 — بند 4): لا أيقونة صورة مكسورة إطلاقاً — أيقونة
+            // احتياطية ثابتة تحت الصورة دوماً؛ <img> فوقها فقط لو هناك imageUrl أصلاً. لا سمة
+            // onerror= مضمَّنة (تحظرها CSP script-src-attr 'none' بلوحة التحكم أيضاً، تماماً
+            // كما CSP الصفحة الرئيسية — avatarHTML أعلاه بهذا الملف يحمل نفس العلة فعلياً؛ خارج
+            // نطاق هذي المراجعة) — مستمع 'error' يُضاف برمجياً بعد الإدراج بالـDOM بدل ذلك
+            const thumbHTML = (url) => `
+                <div class="ap-thumb" style="width:56px;height:56px;border-radius:10px;flex-shrink:0;position:relative;overflow:hidden;background:#241a3d;display:flex;align-items:center;justify-content:center;">
+                    <i class="fas fa-image" style="color:#6b5a94;"></i>
+                    ${url ? `<img src="${escapeHtml(url)}" class="ap-thumb-img" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" loading="lazy">` : ''}
+                </div>
+            `;
             c.innerHTML = data.popups.map((p) => `
                 <div class="stat-card ${p.enabled ? 'success' : 'danger'}" style="flex-direction:column;align-items:flex-start;">
                     <div style="display:flex;gap:10px;width:100%;">
-                        <img src="${escapeHtml(p.imageUrl)}" style="width:56px;height:56px;border-radius:10px;object-fit:cover;flex-shrink:0;" loading="lazy">
+                        ${thumbHTML(p.imageUrl)}
                         <div style="min-width:0;">
                             <div style="font-weight:800;">${escapeHtml(p.title) || '(بلا عنوان)'}</div>
                             <div class="text-muted small">${audienceLabel[p.audience] || p.audience} — ${frequencyLabel[p.frequency] || p.frequency} — أولوية ${p.priority}</div>
@@ -1801,6 +1812,7 @@ class AdminDashboard {
                 </div>
             `).join('');
 
+            c.querySelectorAll('.ap-thumb-img').forEach((img) => img.addEventListener('error', () => img.remove(), { once: true }));
             c.querySelectorAll('[data-edit]').forEach((btn) => btn.addEventListener('click', () => {
                 this.showAnnouncementPopupFormModal(data.popups.find((p) => p._id === btn.dataset.edit));
             }));
@@ -1880,7 +1892,7 @@ class AdminDashboard {
                         <div class="form-group">
                             <label>معاينة مباشرة (كما يراها المستخدم)</label>
                             <div style="background:#0f0820;border-radius:12px;padding:20px;display:flex;justify-content:center;">
-                                <div id="apPreviewCard" class="announcement-popup-card"></div>
+                                <div id="apPreviewCard"></div>
                             </div>
                         </div>
                     </div>
@@ -1901,28 +1913,23 @@ class AdminDashboard {
             updatePreview();
         });
 
-        // ✅ معاينة مباشرة — طلب صريح (مراجعة PR #175 — بند 3): تُعيد بناء نفس البطاقة التي
-        // يعرضها showAnnouncementPopupModal بالعميل من قيم النموذج الحالية مباشرة، لا بيانات
-        // خادم وسيطة (preview محلّي بحت)
+        // 🛡️ طلب صريح (مراجعة PR #175 — بند 3): المعاينة تستخدم بالضبط نفس دالة البناء التي
+        // يستخدمها showAnnouncementPopupModal بالعميل الحقيقي (راجع announcementPopupRender.js) —
+        // لا نسخة ثانية من الشكل/الأنماط، فتطابق الحقيقة بكسل واحد رغم أن لوحة التحكم لا تُحمِّل
+        // dist/style.css إطلاقاً (الأنماط كلها inline بالدالة المشتركة)
         let imageFile = null;
         let previewImageUrl = popup?.imageUrl || '';
         const updatePreview = () => {
-            const card = modal.querySelector('#apPreviewCard');
-            const title = modal.querySelector('#apTitle').value;
-            const text = modal.querySelector('#apText').value;
-            const actionType = actionTypeSelect.value;
-            const buttonLabel = modal.querySelector('#apButtonLabel').value || 'اذهب';
-            const hasImage = !!previewImageUrl;
-            const hasAction = actionType !== 'none';
-            card.className = `announcement-popup-card ${hasImage ? '' : 'announcement-popup-card-compact'}`;
-            card.innerHTML = `
-                ${hasImage ? `<div class="announcement-popup-image-wrap"><img src="${escapeHtml(previewImageUrl)}" class="announcement-popup-image"></div>` : ''}
-                <div class="announcement-popup-body">
-                    ${title ? `<p class="announcement-popup-title">${escapeHtml(title)}</p>` : ''}
-                    ${text ? `<p class="announcement-popup-text">${escapeHtml(text)}</p>` : ''}
-                    ${hasAction ? `<button type="button" class="announcement-popup-cta-btn">${escapeHtml(buttonLabel)}</button>` : ''}
-                </div>
-            `;
+            const slot = modal.querySelector('#apPreviewCard');
+            const previewPopup = {
+                imageUrl: previewImageUrl,
+                title: modal.querySelector('#apTitle').value,
+                text: modal.querySelector('#apText').value,
+                buttonLabel: modal.querySelector('#apButtonLabel').value || 'اذهب',
+                action: { type: actionTypeSelect.value }
+            };
+            const card = window.AnnouncementPopupRender.buildCard(previewPopup, { closable: false });
+            slot.replaceChildren(card);
         };
         ['apTitle', 'apText', 'apButtonLabel'].forEach((id) => modal.querySelector(`#${id}`).addEventListener('input', updatePreview));
         modal.querySelector('#apImage').addEventListener('change', (e) => {

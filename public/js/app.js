@@ -9580,46 +9580,27 @@ function closeAnnouncementPopup() {
     document.getElementById('announcement-popup-modal')?.remove();
 }
 
-// ✅ طلب صريح (مراجعة PR #175 — بند 1): رابط Cloudinary الحقيقي (يحوي /upload/) يُحوَّل
-// بـf_auto,q_auto,w_720 (720 يغطي ارتفاع صورة 4:5 بعرض بطاقة حتى ~400px على شاشة retina)،
-// نفس نمط giftImg أعلاه بالضبط — أي رابط غير Cloudinary يُترَك كما هو بلا تحويل
-function announcementPopupImg(url) {
-    if (typeof url !== 'string' || !url) return url;
-    const marker = '/upload/';
-    const idx = url.indexOf(marker);
-    if (idx === -1) return url;
-    return url.slice(0, idx + marker.length) + 'f_auto,q_auto,w_720/' + url.slice(idx + marker.length);
-}
-
+// ✅ مراجعة PR #175 (جولة 3): بناء البطاقة نفسها انتقل لملف مشترك (راجع
+// announcementPopupRender.js) تستخدمه هذه الدالة ومعاينة لوحة التحكم الحيّة بالضبط — لا نسخة
+// ثانية من الشكل/الأنماط. البناء بعناصر DOM حقيقية (textContent لا innerHTML) يُحيِّد الترميز
+// تلقائياً فلا حاجة لـescapeHtml هنا إطلاقاً
 function showAnnouncementPopupModal(popup) {
     document.getElementById('announcement-popup-modal')?.remove();
     const hasAction = popup.action && popup.action.type && popup.action.type !== 'none';
-    const hasImage = !!popup.imageUrl;
     const modal = document.createElement('div');
     modal.id = 'announcement-popup-modal';
     modal.className = 'fixed inset-0 bg-black/60 z-[400] flex items-center justify-center p-4';
-    // 🛡️ "ترميز كل النص" بالمواصفة — title/text/buttonLabel عربيون أحرار من الأدمن، يُمرَّرون
-    // دوماً عبر escapeHtml قبل أي إدخال بالـDOM (لا innerHTML خام لأي منهم تحت أي ظرف)
-    modal.innerHTML = `
-        <div class="announcement-popup-card ${hasImage ? '' : 'announcement-popup-card-compact'} ${hasAction ? 'announcement-popup-clickable' : ''}">
-            <button type="button" id="announcement-popup-close-btn" class="announcement-popup-close-btn">×</button>
-            ${hasImage ? `
-            <div class="announcement-popup-image-wrap">
-                <img src="${escapeHtml(announcementPopupImg(popup.imageUrl))}" alt="" class="announcement-popup-image" loading="lazy" decoding="async">
-            </div>` : ''}
-            <div class="announcement-popup-body">
-                ${popup.title ? `<p class="announcement-popup-title">${escapeHtml(popup.title)}</p>` : ''}
-                ${popup.text ? `<p class="announcement-popup-text">${escapeHtml(popup.text)}</p>` : ''}
-                ${hasAction ? `<button type="button" id="announcement-popup-cta-btn" class="announcement-popup-cta-btn">${escapeHtml(popup.buttonLabel || 'اذهب')}</button>` : ''}
-            </div>
-        </div>
-    `;
+    const card = window.AnnouncementPopupRender.buildCard(popup, { closable: true });
+    modal.appendChild(card);
     document.body.appendChild(modal);
-    modal.addEventListener('click', (e) => { if (e.target.id === 'announcement-popup-modal') closeAnnouncementPopup(); });
-    document.getElementById('announcement-popup-close-btn').addEventListener('click', (e) => { e.stopPropagation(); closeAnnouncementPopup(); });
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeAnnouncementPopup(); });
+    card.querySelector('[data-role="announcement-popup-close"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeAnnouncementPopup();
+    });
     if (hasAction) {
-        document.querySelector('.announcement-popup-card').addEventListener('click', (e) => {
-            if (e.target.id === 'announcement-popup-close-btn') return;
+        card.addEventListener('click', (e) => {
+            if (e.target.closest('[data-role="announcement-popup-close"]')) return;
             closeAnnouncementPopup();
             runAnnouncementPopupAction(popup.action);
         });
