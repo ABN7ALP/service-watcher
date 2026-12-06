@@ -56,23 +56,6 @@ const specialDaySchema = new mongoose.Schema({
     reward: { type: rewardSchema, required: true }
 }, { _id: true, timestamps: false });
 
-const dailyCheckinConfigSchema = new mongoose.Schema({
-    defaultCycle: {
-        type: [rewardSchema],
-        validate: { validator: (arr) => arr.length === 7, message: 'يجب أن يحتوي الجدول الافتراضي على 7 هدايا بالضبط' }
-    },
-    campaigns: { type: [campaignSchema], default: [] },
-    specialDays: { type: [specialDaySchema], default: [] },
-    // ✅ "المدة قابلة للتعديل من الأدمن" بالمواصفة — مدة الصمت بعد إغلاق النافذة بـ× قبل
-    // إمكانية ظهورها من جديد بنفس الجلسة (فتح لاحق للتطبيق)
-    popupReappearMinutes: { type: Number, min: 1, max: 1440, default: 60 }
-}, { timestamps: true });
-
-// ✅ منع أكثر من مستند واحد فعلياً — getOrCreate وحدها نقطة الدخول الآمنة (لا findOne/create
-// مباشر من أي كود آخر)؛ فهرس فريد على حقل ثابت يضمن ذلك حتى عند سباق إنشاء نادر
-dailyCheckinConfigSchema.index({ singleton: 1 }, { unique: true });
-dailyCheckinConfigSchema.add({ singleton: { type: String, default: 'singleton' } });
-
 // 🛡️ مراجعة PR: الجدول الافتراضي المبدئي كان كوينز متصاعدة حتى 500 — يتجاوز سقف الأمان
 // الجديد (200/مكافأة، 1000/دورة كاملة، راجع validateCheckinRewardCaps بـadminController.js)
 // بمراحل. الافتراضي الآمن الآن: XP لأغلب الأيام، كوينز صغيرة (20-50) فقط باليومين 6-7 —
@@ -87,6 +70,29 @@ const DEFAULT_CYCLE_SEED = [
     { type: 'coins', coinsAmount: 20 },
     { type: 'coins', coinsAmount: 50, label: 'جائزة الأسبوع' }
 ];
+
+const dailyCheckinConfigSchema = new mongoose.Schema({
+    // 🛡️ fix/checkin-admin-simple: اكتُشف أثناء الاختبار الفعلي — findOneAndUpdate بـupsert:true
+    // + runValidators:true يُحقِّق مخططات المستند حتى لو كان الحقل غائباً عن التحديث نفسه (يتحقّق
+    // من احتمال الإدراج قبل معرفة إن كان تحديثاً فعلياً)؛ بلا default هنا كانت أي PUT جزئي لا
+    // يلمس defaultCycle (مثلاً حفظ حملة/يوم خاص فقط) تفشل بخطأ "7 هدايا بالضبط" زائفاً دوماً —
+    // default = نفس بذرة الإنشاء الأول يرضي هذا التحقّق الافتراضي ويطابق الدلالة الفعلية معاً
+    defaultCycle: {
+        type: [rewardSchema],
+        default: () => DEFAULT_CYCLE_SEED,
+        validate: { validator: (arr) => arr.length === 7, message: 'يجب أن يحتوي الجدول الافتراضي على 7 هدايا بالضبط' }
+    },
+    campaigns: { type: [campaignSchema], default: [] },
+    specialDays: { type: [specialDaySchema], default: [] },
+    // ✅ "المدة قابلة للتعديل من الأدمن" بالمواصفة — مدة الصمت بعد إغلاق النافذة بـ× قبل
+    // إمكانية ظهورها من جديد بنفس الجلسة (فتح لاحق للتطبيق)
+    popupReappearMinutes: { type: Number, min: 1, max: 1440, default: 60 }
+}, { timestamps: true });
+
+// ✅ منع أكثر من مستند واحد فعلياً — getOrCreate وحدها نقطة الدخول الآمنة (لا findOne/create
+// مباشر من أي كود آخر)؛ فهرس فريد على حقل ثابت يضمن ذلك حتى عند سباق إنشاء نادر
+dailyCheckinConfigSchema.index({ singleton: 1 }, { unique: true });
+dailyCheckinConfigSchema.add({ singleton: { type: String, default: 'singleton' } });
 
 // ✅ نقطة الدخول الوحيدة — تُنشئ المستند الوحيد بإعدادات افتراضية معقولة لو غاب تماماً (أول
 // تشغيل)، وإلا تُعيد الموجود كما هو. upsert ذرّي (لا race حتى لو استدعتها طلبات متزامنة أول مرة)

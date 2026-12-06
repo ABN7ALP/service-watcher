@@ -8093,58 +8093,10 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 }
 .unsup-gate small { display: block; margin-top: 10px; color: #9a8fb0; font-size: 11px; max-width: 360px; }
 
-/* ✅ feat/daily-checkin: نافذة هدية الدخول اليومي — نفس لغة تصميم نموذج المالك الأصلي (بطاقة
-   داكنة متدرّجة، شبكة أيام 3 أعمدة، اليوم السابع يمتد بعرض كامل). متغيّرات --dc-t1/--dc-t2
-   تُضبَط inline حسب لون الحملة النشطة (رمضان مثلاً)، الافتراضي بنفسجي داكن محايد */
-.daily-checkin-modal-card {
-    position: relative; width: 100%; max-width: 340px;
-    background: linear-gradient(170deg, var(--dc-t1, #3b1d68), var(--dc-t2, #1c1233) 55%);
-    border: 1px solid #3a2b5e; border-radius: 22px; padding: 16px 14px 16px;
-    font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, sans-serif; color: #f3edff;
-}
-.daily-checkin-close-btn {
-    position: absolute; top: 8px; inset-inline-start: 8px; width: 32px; height: 32px;
-    border-radius: 50%; border: 0; background: rgba(0,0,0,.35); color: #f3edff; font-size: 18px; cursor: pointer;
-}
-.daily-checkin-header {
-    text-align: center; font-weight: 800; font-size: 19px; color: #fbbf24; margin: 4px 0 2px;
-}
-.daily-checkin-header small { display: block; font-size: 12px; font-weight: 500; color: #a99bc9; margin-top: 2px; }
-.daily-checkin-streak { font-size: 12px; color: #a99bc9; text-align: center; margin-bottom: 10px; }
-.daily-checkin-days { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; }
-.daily-checkin-day {
-    position: relative; background: rgba(0,0,0,.28); border: 1px solid #3a2b5e; border-radius: 12px;
-    padding: 6px 4px; text-align: center; min-height: 92px; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 3px;
-}
-.daily-checkin-day .n { font-size: 11px; color: #a99bc9; font-weight: 700; }
-.daily-checkin-day .ic-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.daily-checkin-day .big { font-size: 18px; font-weight: 800; }
-.daily-checkin-day .xp { color: #93c5fd; }
-.daily-checkin-day .coin { color: #fbbf24; }
-.daily-checkin-day .lbl { font-size: 10.5px; line-height: 1.3; }
-.daily-checkin-day.claimed { opacity: .5; }
-.daily-checkin-day.claimed::after {
-    content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    font-size: 28px; color: #34d399; font-weight: 800;
-}
-.daily-checkin-day.today {
-    border-color: #fbbf24; box-shadow: 0 0 0 1px #fbbf24, 0 0 16px rgba(251,191,36,.4);
-}
-.daily-checkin-day.today .n { color: #fbbf24; }
-.daily-checkin-day.d7 {
-    grid-column: 1 / -1; flex-direction: row; justify-content: space-between; padding: 8px 12px;
-    min-height: 70px; text-align: start;
-}
-.daily-checkin-special {
-    position: absolute; top: -7px; inset-inline-end: 6px; font-size: 9px; background: #fbbf24;
-    color: #2b1600; border-radius: 999px; padding: 0 6px; font-weight: 800;
-}
-.daily-checkin-claim-btn {
-    margin-top: 12px; width: 100%; border: 0; border-radius: 999px; padding: 12px;
-    font: 800 16px inherit; color: #2b1600; background: linear-gradient(#fbbf24, #f59e0b); cursor: pointer;
-}
-.daily-checkin-claim-btn:disabled { opacity: .6; cursor: default; }
+/* ✅ fix/checkin-admin-simple: أنماط بطاقة نافذة الدخول اليومي أصبحت inline بالكامل عبر
+   public/js/dailyCheckinPopupRender.js (عناصر DOM حقيقية) — نفس نمط أنماط بطاقة نافذة
+   الإعلان (راجع التعليق أعلاه لـannouncementPopupRender.js). أصناف .daily-checkin-* ما زالت
+   تُضبَط بالـDOM كخطّافات اختيار/اختبار فقط، لا مصدر تصميم فعلي بعد الآن */
 
 /* ✅ feat/announcement-popups — مراجعة PR #175 (جولة 3): كل أنماط بطاقة نافذة الإعلان انتقلت
    لـpublic/js/announcementPopupRender.js (inline، عناصر DOM حقيقية) — نفس نمط
