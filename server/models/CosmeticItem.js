@@ -4,24 +4,14 @@
 // بنيوي. source يحدد من أين يُمنح العنصر (شراء بالمتجر، هدية ترحيب تلقائية، نادي معجبين حسب
 // المستوى، أو علاقة الثنائي مستقبلاً) — راجع server/utils/cosmeticResolver.js للأولوية بينها
 const mongoose = require('mongoose');
+const { isAllowedImageUrl } = require('../utils/mediaUrl');
 
-// 🛡️ feat/bubble-frames: نفس نمط isValidMediaUrl بـprivateChatController.js بالضبط — رابط
-// Cloudinary الخاص بسحابتنا فقط (cloud_name من البيئة)، أو مسار محلي ثابت (يبدأ بـ"/" وحيدة،
-// بلا "..") يُخدَّم عبر express.static(public) — لا أصل خارجي آخر مشروع إطلاقاً لإطار/زخرفة فقاعة
+// 🛡️ fix/user-image-safety: جوهر الفحص (Cloudinary سحابتنا أو فارغ) موحَّد الآن بـmediaUrl.js؛
+// الإضافة الوحيدة هنا محليّة لأصول الإطار/الزخرفة فقط: مسار محلي ثابت (يبدأ بـ"/" وحيدة، بلا
+// "..") يُخدَّم عبر express.static(public) — لا أصل خارجي آخر مشروع إطلاقاً لإطار/زخرفة فقاعة
 function isAllowedCosmeticAssetUrl(url) {
-    if (url === null || url === undefined || url === '') return true;
-    if (typeof url !== 'string' || url.length > 2000) return false;
-    if (url.startsWith('/') && !url.startsWith('//') && !url.includes('..')) return true;
-    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-    if (!cloudName) return false;
-    try {
-        const parsed = new URL(url);
-        return parsed.protocol === 'https:' &&
-            parsed.hostname === 'res.cloudinary.com' &&
-            parsed.pathname.startsWith(`/${cloudName}/`);
-    } catch {
-        return false;
-    }
+    if (typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !url.includes('..')) return true;
+    return isAllowedImageUrl(url);
 }
 
 // 🛡️ feat/bubble-frames: textColor يصل كـstyle.color مباشرة بالعميل (app.js) — hex سداسي فقط

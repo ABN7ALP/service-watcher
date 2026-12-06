@@ -6,24 +6,18 @@ const OneTimeMessageLog = require('../models/OneTimeMessageLog');
 const ChatReport = require('../models/ChatReport');
 const { deleteChatMedia } = require('../utils/cloudinary');
 const walletService = require('../utils/walletService');
+const { isAllowedImageUrl } = require('../utils/mediaUrl');
 
 // 🛡️ إصلاح جذري (مراجعة أمنية — redteam-audit-1، البند #3): sendMediaMessage كانت تثق
 // بـmediaUrl/thumbnail من req.body حرفياً بلا أي تحقّق — راجع التعليق الكامل أسفل الدالة.
 // كل رابط وسائط حقيقي (صورة/صوت/فيديو/صورة مصغّرة) يأتي دوماً من uploadResult.secure_url
 // (راجع chatMediaController.js) أو تحويل مباشر عليه — نمط ثابت: https://res.cloudinary.com/
-// <CLOUDINARY_CLOUD_NAME>/... لا شيء آخر مشروع إطلاقاً هنا
+// <CLOUDINARY_CLOUD_NAME>/... لا شيء آخر مشروع إطلاقاً هنا. 🛡️ fix/user-image-safety: جوهر
+// الفحص موحَّد الآن بـmediaUrl.js؛ الفرق الوحيد هنا: فارغ مرفوض (رسالة وسائط تتطلب رابطاً حقيقياً
+// دوماً، بخلاف profileImage الاختيارية)
 function isValidMediaUrl(url) {
-    if (typeof url !== 'string' || url.length > 2000) return false;
-    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-    if (!cloudName) return false;
-    try {
-        const parsed = new URL(url);
-        return parsed.protocol === 'https:' &&
-            parsed.hostname === 'res.cloudinary.com' &&
-            parsed.pathname.startsWith(`/${cloudName}/`);
-    } catch {
-        return false;
-    }
+    if (!url) return false;
+    return isAllowedImageUrl(url);
 }
 
 // =================================================

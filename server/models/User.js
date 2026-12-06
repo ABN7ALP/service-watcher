@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { isAllowedImageUrl } = require('../utils/mediaUrl');
 
 const generateCustomId = async () => {
     let isUnique = false;
@@ -22,7 +23,11 @@ const userSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, minlength: 6, select: false },
     passwordChangedAt: { type: Date, select: false },
-    profileImage: { type: String, default: 'https://i.ibb.co/601T5nRV/7d580cf284dbd895ae2db4b598ec8bb2.jpg' },
+    // 🛡️ fix/user-image-safety: كان الافتراضي رابطاً خارجياً (ibb.co) — خارج نطاق Cloudinary
+    // سحابتنا، وهو ما نرفضه الآن صراحةً (validate أدناه)؛ null الآن يعني ببساطة "لا صورة بعد"،
+    // والعميل يعرض بديل الحرف الملوَّن (راجع avatarHTML بـapp.js) — نفس ما كانت الصورة الخارجية
+    // تُستبدَل به بصرياً عملياً أصلاً لمن لم يُخصِّص صورته الحقيقية
+    profileImage: { type: String, default: null, validate: { validator: isAllowedImageUrl, message: 'رابط صورة غير مسموح به' } },
     balance: { type: Number, default: 0 },
     coins: { type: Number, default: 0 },
     // ✅ دفتر الأستاذ (feat/wallet-ledger-v1): أرصدة مخزَّنة مؤقتاً (cache) يُحدِّثها walletService
@@ -162,7 +167,7 @@ const userSchema = new mongoose.Schema({
     // =====================================================
     // ✅ حقول مركز الملف الشخصي (Profile Hub) — غلاف + بيانات إضافية قابلة للتعديل
     // =====================================================
-    coverImage: { type: String, default: null }, // غلاف الملف الشخصي (منفصل عن الصورة الشخصية profileImage)
+    coverImage: { type: String, default: null, validate: { validator: isAllowedImageUrl, message: 'رابط صورة غير مسموح به' } }, // غلاف الملف الشخصي (منفصل عن الصورة الشخصية profileImage)
     // ✅ إخفاء/إظهار المعلومات الشخصية (الجنس/العمر/الحالة الاجتماعية/التعليمية/مسقط الرأس/
     // الموقع/روابط التواصل) أمام زوّار الملف الشخصي — صلاحية تُفتح فقط عند بلوغ مستوى 7
     // بالثروة، تُفحَص بالخادم بكل طلب تغيير (updatePersonalInfoVisibility)
