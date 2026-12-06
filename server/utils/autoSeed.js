@@ -396,7 +396,8 @@ async function seedBotAccountIfMissing() {
         password: require('crypto').randomBytes(32).toString('hex'), // كلمة مرور عشوائية، لا يُستخدم تسجيل الدخول بها أبداً
         gender: 'male',
         birthDate: new Date('2024-01-01'),
-        profileImage: 'https://i.ibb.co/601T5nRV/7d580cf284dbd895ae2db4b598ec8bb2.jpg',
+        // 🛡️ fix/user-image-safety: كان رابطاً خارجياً (ibb.co) — يرفضه تحقق profileImage الجديد
+        // بـUser.js (Cloudinary سحابتنا فقط أو فارغ)؛ حُذف — الافتراضي null يكفي (بديل الحرف بالعميل)
         isBot: true,
         agreedToTerms: true
     });

@@ -212,7 +212,7 @@ const updateProfilePicture = async (req, res) => {
             uploadStream.end(req.file.buffer);
         });
 
-        const updatedUser = await User.findByIdAndUpdate(req.user.id, { profileImage: result.secure_url }, { new: true });
+        const updatedUser = await User.findByIdAndUpdate(req.user.id, { profileImage: result.secure_url }, { new: true, runValidators: true });
         res.status(200).json({ status: 'success', data: { user: updatedUser } });
 
     } catch (error) {
@@ -418,7 +418,7 @@ const updateCoverImage = async (req, res) => {
             uploadStream.end(req.file.buffer);
         });
 
-        const updatedUser = await User.findByIdAndUpdate(req.user.id, { coverImage: result.secure_url }, { new: true });
+        const updatedUser = await User.findByIdAndUpdate(req.user.id, { coverImage: result.secure_url }, { new: true, runValidators: true });
         res.status(200).json({ status: 'success', data: { user: updatedUser } });
     } catch (error) {
         console.error('Error in updateCoverImage:', error);

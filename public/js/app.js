@@ -224,6 +224,32 @@ function avatarInitialChar(name) {
 // fetchSize (بند 1 أيضاً): حجم العرض التقريبي بالبكسل لهذا السياق تحديداً — يُمرَّر لـgiftImg
 // (الدالة العامة لتحويلات Cloudinary، رغم اسمها — لا تكرار منطق) فتطلب w=فتحSize×2 فعلياً
 // بدل الصورة الأصلية كاملة الحجم؛ بلا تمريره (بقية المواقع القديمة) السلوك كما كان دوماً
+// 🛡️ fix/user-image-safety: نفس قائمة النطاقات المسموحة بالخادم بالضبط (Cloudinary سحابتنا
+// فقط — راجع server/utils/mediaUrl.js؛ cloud_name مكرَّر هنا يدوياً لأنه ثابت بالكود أصلاً بعدة
+// مواضع أخرى بهذا الملف، مثل winnerFrame/FAN_CLUB_HEART_IMG أدناه). src المصدر دوماً profileImage
+// المستخدم — نص خام محتمل أن يكون أي شيء (javascript:, onerror حقن, رابط خارجي)؛ أي قيمة لا
+// تطابق https://res.cloudinary.com/<سحابتنا>/... حرفياً تُرفَض فيُعرَض بديل الحرف الملوَّن بدلاً
+// من <img> إطلاقاً، لا احتياطي DEFAULT_AVATAR_URL (ذاك للصورة المفقودة فعلاً، لا المرفوضة أمنياً)
+const AVATAR_ALLOWED_CLOUDINARY_CLOUD = 'dntlt5xry';
+function isAllowedAvatarSrc(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' &&
+            parsed.hostname === 'res.cloudinary.com' &&
+            parsed.pathname.startsWith(`/${AVATAR_ALLOWED_CLOUDINARY_CLOUD}/`);
+    } catch {
+        return false;
+    }
+}
+
+// 🛡️ fix/user-image-safety: تحديثات حيّة لصورة avatarHTML() جاهزة مسبقاً (أفضل داعمين PK/تحدي
+// المقاعد — img.src يُحدَّث مباشرة بلا إعادة بناء avatarHTML كاملة) كانت تتجاوز isAllowedAvatarSrc
+function setAvatarPhotoSrc(imgEl, src) {
+    if (!imgEl) return;
+    imgEl.src = isAllowedAvatarSrc(src) ? src : DEFAULT_AVATAR_URL;
+}
+
 function avatarHTML({ src, name, userId, fetchSize, frameClass, sizeClass = '', extraPhotoClass = '', photoAttrs = '', wrapAttrs = '', wrapStyle = '' }) {
     const frameUrl = frameClass ? FRAME_ASSET_URLS[frameClass] : null;
     const photoClass = `avatar__photo${frameUrl ? '' : (frameClass ? ' ' + frameClass : '')}${extraPhotoClass ? ' ' + extraPhotoClass : ''}`;
@@ -231,24 +257,25 @@ function avatarHTML({ src, name, userId, fetchSize, frameClass, sizeClass = '', 
         ? `<img class="avatar__frame avatar__frame--animated" src="${frameUrl}" alt="" aria-hidden="true">`
         + `<img class="avatar__frame avatar__frame--static" src="${staticFrameUrl(frameClass, frameUrl)}" alt="" aria-hidden="true">`
         : '';
+    const safeSrc = isAllowedAvatarSrc(src) ? src : null;
     if (name !== undefined) {
         const bg = avatarInitialColor(userId != null ? userId : name);
         const styleParts = [wrapStyle, frameDisplayStyle(frameClass), `--avi-bg:${bg}`].filter(Boolean);
         const styleAttr = ` style="${styleParts.join(';')}"`;
         const initialSpan = `<span class="avatar__initial" aria-hidden="true">${escapeHtml(avatarInitialChar(name))}</span>`;
-        const resizedSrc = (src && fetchSize) ? giftImg(src, fetchSize) : src;
+        const resizedSrc = (safeSrc && fetchSize) ? giftImg(safeSrc, fetchSize) : safeSrc;
         // 🛡️ avatar__photo--fallbackable: يُزال العنصر بالكامل عند فشل تحميله (راجع مستمع
         // onerror العام أسفله) فيظهر الحرف الملوَّن تحته — لا استبدال src بصورة احتياطية بديلة
-        const imgTag = resizedSrc ? `<img class="${photoClass} avatar__photo--fallbackable" src="${resizedSrc}"${photoAttrs}>` : '';
+        const imgTag = resizedSrc ? `<img class="${photoClass} avatar__photo--fallbackable" src="${escapeHtml(resizedSrc)}"${photoAttrs}>` : '';
         return `<span class="avatar ava-init ${sizeClass}"${styleAttr}${wrapAttrs}>${initialSpan}${imgTag}${frameImgs}</span>`;
     }
     const styleParts = [wrapStyle, frameDisplayStyle(frameClass)].filter(Boolean);
     const styleAttr = styleParts.length ? ` style="${styleParts.join(';')}"` : '';
     // 🛡️ طلب صريح بمراجعة PR (جولة 4): src فارغة (لا profileImage إطلاقاً) كانت تُنتج
     // <img src=""> — أيقونة صورة مكسورة + نصّ alt يفيض من تحت الإطار. DEFAULT_AVATAR_URL
-    // الآن احتياطي دائم هنا؛ فشل تحميل src حقيقية لكن ميتة (رابط 404) يلتقطه مستمع onerror
-    // العام (راجع أسفل الملف) — لا حاجة لمعالجة مزدوجة هنا
-    return `<span class="avatar ${sizeClass}"${styleAttr}${wrapAttrs}><img class="${photoClass}" src="${src || DEFAULT_AVATAR_URL}"${photoAttrs}>${frameImgs}</span>`;
+    // الآن احتياطي دائم هنا (فارغة أو مرفوضة أمنياً كلتاهما)؛ فشل تحميل src حقيقية لكن ميتة
+    // (رابط 404) يلتقطه مستمع onerror العام (راجع أسفل الملف) — لا حاجة لمعالجة مزدوجة هنا
+    return `<span class="avatar ${sizeClass}"${styleAttr}${wrapAttrs}><img class="${photoClass}" src="${escapeHtml(safeSrc || DEFAULT_AVATAR_URL)}"${photoAttrs}>${frameImgs}</span>`;
 }
 
 // 🛡️ طلب صريح بمراجعة PR (جولة 4؛ مُوسَّع بمراجعة room-ux-v2 — بند 1): مستمع onerror عام
@@ -2460,7 +2487,7 @@ document.addEventListener('DOMContentLoaded', () => {
         modal.innerHTML = `
             <div class="seat-invite-card">
                 <div class="seat-invite-avatar-wrap">
-                    <img src="${fromProfileImage || ''}" class="seat-invite-avatar ${fromActiveFrameClass || ''}">
+                    ${avatarHTML({ src: fromProfileImage, frameClass: fromActiveFrameClass, extraPhotoClass: 'seat-invite-avatar', wrapStyle: '--size:84px' })}
                     <span class="seat-invite-mic-badge"><i class="fas fa-microphone"></i></span>
                 </div>
                 <p class="seat-invite-title">${escapeHtml(fromUsername || '')} يدعوك للصعود 🎤</p>
@@ -2734,7 +2761,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const isLegendEntrance = entranceClass === 'fanclub-entrance-legend';
         el.className = `room-chat-join-announcement${entranceClass ? ` fanclub-entrance ${entranceClass}` : ''}`;
         el.innerHTML = `
-            <img src="${profileImage}" class="room-chat-join-avatar" data-avatar-fallback>
+            ${avatarHTML({ src: profileImage, extraPhotoClass: 'room-chat-join-avatar', wrapStyle: '--size:20px' })}
             <span class="room-chat-join-text">${isLegendEntrance ? '<b class="fanclub-entrance-mark">✦✦ أسطورة النادي</b> ' : entranceClass ? '<b class="fanclub-entrance-mark">✦</b> ' : ''}<b>${safeName}</b> انضم إلى الغرفة</span>
             ${isManager ? `<button class="room-chat-greet-btn" data-username="${safeName}" title="رحّب فيه"><i class="fas fa-hand-sparkles"></i></button>` : ''}
         `;
@@ -2796,7 +2823,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const el = document.createElement('div');
         el.className = `room-entrance-toast ${payload.cssClass}`;
         el.innerHTML = `
-            <span class="room-entrance-toast-av"><img src="${payload.profileImage}" alt="" data-avatar-fallback></span>
+            <span class="room-entrance-toast-av">${avatarHTML({ src: payload.profileImage, wrapStyle: '--size:30px' })}</span>
             <span class="room-entrance-toast-text">${payload.markText ? `<b class="room-entrance-toast-mark">${escapeHtml(payload.markText)}</b> ` : ''}<b>${escapeHtml(gfxTruncateStageName(payload.username || '', 12))}</b><small>دخل الغرفة</small></span>
         `;
         slot.appendChild(el);
@@ -3003,7 +3030,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="arena-card-body">
                 <p class="arena-card-name">${escapeHtml(room.name)}</p>
                 <div class="arena-card-host-row">
-                    <img src="${hostImg}" class="arena-card-host-img">
+                    ${avatarHTML({ src: hostImg, sizeClass: 'arena-card-host-img' })}
                     <span class="arena-card-host-name">${escapeHtml(hostName)}</span>
                 </div>
                 <div class="arena-card-stats-row">
@@ -4027,7 +4054,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                     </div>
                     <div id="room-info-card-owner-row" class="room-info-card-owner-row" role="button" title="عرض الملف الشخصي للمضيف">
-                        <img data-user-id="${currentRoomHostId || ''}" src="${currentRoomHostProfileImage || DEFAULT_AVATAR_URL}" class="room-info-card-owner-img ${currentRoomHostActiveFrameClass || ''}" data-avatar-fallback="1">
+                        ${avatarHTML({ src: currentRoomHostProfileImage, frameClass: currentRoomHostActiveFrameClass, extraPhotoClass: 'room-info-card-owner-img', wrapStyle: '--size:34px', photoAttrs: ` data-user-id="${currentRoomHostId || ''}"` })}
                         <div class="min-w-0 flex-1">
                             <p class="text-[10px] text-gray-500">مالك الغرفة</p>
                             <p class="text-sm font-bold truncate">${escapeHtml(currentRoomHostUsername || '—')}</p>
@@ -4168,7 +4195,7 @@ document.addEventListener('DOMContentLoaded', () => {
         screen.className = 'fixed inset-0 bg-gray-950 flex flex-col items-center justify-center z-[500] p-6 text-center text-white';
         screen.innerHTML = `
             <button id="close-broadcast-ended" class="absolute top-4 left-4 w-9 h-9 rounded-full bg-gray-800/80 hover:bg-gray-700 flex items-center justify-center"><i class="fas fa-times"></i></button>
-            <img src="${hostProfileImage}" class="w-24 h-24 rounded-full object-cover border-4 border-gray-700 shadow-2xl mb-4">
+            ${avatarHTML({ src: hostProfileImage, sizeClass: 'w-24 h-24 mb-4', extraPhotoClass: 'border-4 border-gray-700 shadow-2xl' })}
             <p class="text-lg font-bold mb-1">لقد انتهى البث المباشر</p>
             <p class="text-sm text-gray-400 mb-5">${escapeHtml(hostUsername)}</p>
             <button id="follow-room-btn" data-following="${isFollowing ? '1' : '0'}" class="follow-room-btn js-room-follow-btn ${isFollowing ? 'following' : ''} mb-6">
@@ -4834,7 +4861,7 @@ document.addEventListener('DOMContentLoaded', () => {
         list.innerHTML = currentRoomKickedUsers.map(u => `
             <div class="flex items-center justify-between bg-gray-700/50 rounded-lg p-1.5" data-kicked-id="${u.id}">
                 <div class="flex items-center gap-2 min-w-0">
-                    <img src="${u.profileImage}" class="w-6 h-6 rounded-full flex-shrink-0">
+                    ${avatarHTML({ src: u.profileImage, sizeClass: 'w-6 h-6 flex-shrink-0' })}
                     <span class="text-xs truncate">${escapeHtml(u.username)}</span>
                 </div>
                 <button type="button" class="unkick-btn text-emerald-400 hover:text-emerald-300 text-xs px-2" data-kicked-id="${u.id}">إلغاء الطرد</button>
@@ -4972,7 +4999,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 : currentRoomModerators.map(m => `
                                     <div class="flex items-center justify-between bg-gray-700/50 rounded-lg p-1.5" data-mod-id="${m.id}">
                                         <div class="flex items-center gap-2 min-w-0">
-                                            <img src="${m.profileImage}" class="w-6 h-6 rounded-full flex-shrink-0">
+                                            ${avatarHTML({ src: m.profileImage, sizeClass: 'w-6 h-6 flex-shrink-0' })}
                                             <span class="text-xs truncate">${escapeHtml(m.username)}</span>
                                         </div>
                                         <button type="button" class="remove-mod-btn text-red-400 hover:text-red-300 text-xs px-2" data-mod-id="${m.id}">إزالة</button>
@@ -5639,8 +5666,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 el.style.order = i;
                 el.classList.toggle('pk__fan--top', i === 0);
                 const cached = pkResolveUserDisplay(uid);
-                const img = el.querySelector('.avatar__photo');
-                img.src = f.profileImage || cached.profileImage;
+                setAvatarPhotoSrc(el.querySelector('.avatar__photo'), f.profileImage || cached.profileImage);
                 applyFrameToAvatarWrap(el.querySelector('.avatar'), f.activeFrameClass || cached.activeFrameClass || '');
                 el.querySelector('i').textContent = i + 1;
                 el.title = f.username || cached.username || 'داعم';
@@ -5687,8 +5713,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el.style.order = i;
             el.dataset.rank = i + 1;
             const cached = pkResolveUserDisplay(uid);
-            const avImg = el.querySelector('.pk-fans-sheet-fan__av .avatar__photo');
-            avImg.src = f.profileImage || cached.profileImage;
+            setAvatarPhotoSrc(el.querySelector('.pk-fans-sheet-fan__av .avatar__photo'), f.profileImage || cached.profileImage);
             applyFrameToAvatarWrap(el.querySelector('.pk-fans-sheet-fan__av .avatar'), f.activeFrameClass || cached.activeFrameClass || '');
             el.querySelector('.pk-fans-sheet-fan__rk').textContent = i + 1;
             el.querySelector('.pk-fans-sheet-fan__name').textContent = f.username || cached.username || 'داعم';
@@ -5961,7 +5986,6 @@ document.addEventListener('DOMContentLoaded', () => {
         // ✅ تعادل: نفس نظام نافذة الفوز/الخسارة تماماً (طلب صريح) — نفس الإطار بفلتر فضي
         // (stage.draw بالـCSS) والمصافحة مكان الكأس/أيقونة الحزن، لا إطار/أصول منفصلة
         const heroSrc = isWin ? PK_RESULT_ASSET_URLS.trophy : (isLose ? PK_RESULT_ASSET_URLS.loseIcon : (isDraw ? PK_RESULT_ASSET_URLS.handshake : null));
-        const defaultAvatar = DEFAULT_AVATAR_URL;
 
         const overlay = document.createElement('div');
         overlay.id = 'pk-result-overlay';
@@ -5974,9 +5998,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="pk__content">
                             <div class="head shake"><h1>${escapeHtml(d.title)}</h1><p>${pkResultSubHTML(d)}</p></div>
                             <div class="score">
-                                <div class="team team--a"><img src="${d.a.img || defaultAvatar}" data-avatar-fallback="1"><div><div class="nm">${escapeHtml(d.a.name)}</div><div class="pt">${d.a.pts.toLocaleString('en-US')}</div></div></div>
+                                <div class="team team--a">${avatarHTML({ src: d.a.img, wrapStyle: '--size:26px' })}<div><div class="nm">${escapeHtml(d.a.name)}</div><div class="pt">${d.a.pts.toLocaleString('en-US')}</div></div></div>
                                 <div class="vs">VS</div>
-                                <div class="team team--b"><img src="${d.b.img || defaultAvatar}" data-avatar-fallback="1"><div><div class="nm">${escapeHtml(d.b.name)}</div><div class="pt">${d.b.pts.toLocaleString('en-US')}</div></div></div>
+                                <div class="team team--b">${avatarHTML({ src: d.b.img, wrapStyle: '--size:26px' })}<div><div class="nm">${escapeHtml(d.b.name)}</div><div class="pt">${d.b.pts.toLocaleString('en-US')}</div></div></div>
                                 <div class="bar"><i data-pk="bar"></i></div>
                             </div>
                             <div class="stats">
@@ -5990,7 +6014,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     <img class="pk__frame" src="${PK_RESULT_ASSET_URLS.winnerFrame}" alt="">
                     ${heroSrc ? `<img class="pk__hero" src="${heroSrc}" alt="">` : ''}
-                    ${d.mvp ? `<div class="mvp"><img src="${d.mvp.img || defaultAvatar}" data-avatar-fallback="1"></div><div class="mvp-cap">${pkMvpCapHTML(d)}</div>` : ''}
+                    ${d.mvp ? `<div class="mvp">${avatarHTML({ src: d.mvp.img, wrapStyle: '--size:100%' })}</div><div class="mvp-cap">${pkMvpCapHTML(d)}</div>` : ''}
                 </div>
                 <div class="actions">
                     ${isWin ? '<button class="btn btn--gold" data-pk-action="standings">عرض ترتيب الدوري</button>' : ''}
@@ -6037,11 +6061,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const improved = lg.rankBefore == null || lg.rankAfter < lg.rankBefore;
         const H = 29;
         const rows = [];
-        const defaultAvatar = DEFAULT_AVATAR_URL;
         const mk = (r, n, s, img, isMe) => {
             const el = document.createElement('div');
             el.className = 'row' + (isMe ? ' me' : '');
-            el.innerHTML = `<span class="r">#${r}</span><img src="${img || defaultAvatar}" data-avatar-fallback="1"><span class="n">${escapeHtml(n)}</span><span class="s">${s.toLocaleString('en-US')}</span>`;
+            el.innerHTML = `<span class="r">#${r}</span>${avatarHTML({ src: img, wrapStyle: '--size:18px' })}<span class="n">${escapeHtml(n)}</span><span class="s">${s.toLocaleString('en-US')}</span>`;
             ladder.appendChild(el);
             return el;
         };
@@ -6435,7 +6458,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="space-y-1.5 max-h-60 overflow-y-auto">
                     ${candidates.map(c => `
                         <button type="button" class="pk-target-room-btn w-full flex items-center gap-2.5 bg-white/5 hover:bg-white/10 rounded-xl p-2 text-right border border-white/5" data-user-id="${c.userId}">
-                            <img src="${c.profileImage}" class="w-8 h-8 rounded-full flex-shrink-0 object-cover">
+                            ${avatarHTML({ src: c.profileImage, sizeClass: 'w-8 h-8 flex-shrink-0' })}
                             <span class="text-xs flex-1 truncate">${escapeHtml(c.username)}</span>
                         </button>
                     `).join('')}
@@ -6566,7 +6589,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         function teamSlotHTML(member) {
             if (!member) return `<div class="duel-slot"><div class="e"><i class="fas fa-user"></i></div>—</div>`;
-            return `<div class="duel-slot" data-user-id="${member.userId}"><img src="${member.profileImage}">${escapeHtml((member.username || '').slice(0, 8))}</div>`;
+            return `<div class="duel-slot" data-user-id="${member.userId}">${avatarHTML({ src: member.profileImage, wrapStyle: '--size:40px;margin-bottom:2px' })}${escapeHtml((member.username || '').slice(0, 8))}</div>`;
         }
 
         function renderBoard() {
@@ -6584,7 +6607,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const poolEl = scrim.querySelector('#seat-duel-pool');
             poolEl.innerHTML = candidates.map(c => {
                 const used = teamA.some(u => u.userId === c.userId) || teamB.some(u => u.userId === c.userId);
-                return `<button type="button" class="duel-cand ${used ? 'used' : ''}" data-user-id="${c.userId}"><img src="${c.profileImage}">${escapeHtml((c.username || '').slice(0, 7))}</button>`;
+                return `<button type="button" class="duel-cand ${used ? 'used' : ''}" data-user-id="${c.userId}">${avatarHTML({ src: c.profileImage, wrapStyle: '--size:44px;margin-bottom:2px' })}${escapeHtml((c.username || '').slice(0, 7))}</button>`;
             }).join('');
             poolEl.querySelectorAll('.duel-cand').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -6665,7 +6688,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const isMe = p.userId === myUserId;
             return `
                 <div class="duel-face__p team-${p.team === 'A' ? 'us' : 'them'} ${isMe ? 'me' : ''}">
-                    <img src="${p.profileImage || DEFAULT_AVATAR_URL}" data-avatar-fallback="1">
+                    ${avatarHTML({ src: p.profileImage, wrapStyle: '--size:44px;margin-bottom:3px' })}
                     <span class="duel-face__st ${statusClass}">${statusIcon}</span>
                     <span class="nm">${escapeHtml((p.username || '').slice(0, 9))}</span>
                 </div>`;
@@ -6744,9 +6767,6 @@ document.addEventListener('DOMContentLoaded', () => {
             bar = document.createElement('section');
             bar.id = 'seat-duel-bar';
             bar.className = 'pk-mini duel-mini';
-            const teamA = currentSeatDuel.participants.filter(p => p.team === 'A');
-            const teamB = currentSeatDuel.participants.filter(p => p.team === 'B');
-            const avatarsHTML = (team) => team.map(p => `<img src="${p.profileImage || DEFAULT_AVATAR_URL}" data-avatar-fallback="1">`).join('');
             bar.innerHTML = `
                 <div class="pk__row">
                     <span>${SEAT_DUEL_TEAM_EMOJI.A} ${SEAT_DUEL_TEAM_NAME.A}</span>
@@ -6838,8 +6858,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 el.style.order = i;
                 el.classList.toggle('pk__fan--top', i === 0);
-                const img = el.querySelector('.avatar__photo');
-                img.src = f.profileImage || DEFAULT_AVATAR_URL;
+                setAvatarPhotoSrc(el.querySelector('.avatar__photo'), f.profileImage);
                 el.querySelector('i').textContent = i + 1;
                 el.title = f.username || 'داعم';
                 el.dataset.points = f.points || 0;
@@ -7000,9 +7019,9 @@ document.addEventListener('DOMContentLoaded', () => {
         card.innerHTML = `
             <div class="duel-res__icon">${isDraw ? '🤝' : '🏆'}</div>
             <h3>${titleHTML}</h3>
-            <div class="duel-who">${winningTeam.map(p => `<img src="${p.profileImage || DEFAULT_AVATAR_URL}" data-avatar-fallback="1">`).join('')}</div>
+            <div class="duel-who">${winningTeam.map(p => avatarHTML({ src: p.profileImage, wrapStyle: '--size:40px' })).join('')}</div>
             <div class="duel-sc"><b>${(data.scoreA || 0).toLocaleString('en-US')}</b> ${SEAT_DUEL_TEAM_EMOJI.A} — ${SEAT_DUEL_TEAM_EMOJI.B} <b>${(data.scoreB || 0).toLocaleString('en-US')}</b></div>
-            ${mvp ? `<div class="duel-mvp"><img src="${mvp.profileImage || DEFAULT_AVATAR_URL}" data-avatar-fallback="1"><span>أكبر داعم: ${escapeHtml(mvp.username || '')} · 🪙 ${(mvp.points || 0).toLocaleString('en-US')}</span></div>` : ''}
+            ${mvp ? `<div class="duel-mvp">${avatarHTML({ src: mvp.profileImage, wrapStyle: '--size:20px' })}<span>أكبر داعم: ${escapeHtml(mvp.username || '')} · 🪙 ${(mvp.points || 0).toLocaleString('en-US')}</span></div>` : ''}
             ${!isDraw && punishment.label !== 'بلا عقاب' ? `<div class="duel-pun">${punishment.icon} عقاب الخاسر: <b>${escapeHtml(punishment.label)}</b></div>` : ''}
             <div class="duel-acts">
                 <button class="duel-again" id="seat-duel-rematch">⚔️ ثأر فوري</button>
@@ -8409,7 +8428,7 @@ function renderSettingsBlockedList(blockedUsers) {
     body.innerHTML = `<div class="space-y-2 p-1">${blockedUsers.map(u => `
         <div class="flex items-center justify-between p-2 bg-gray-700/50 rounded-lg" data-user-id="${u._id}">
             <div class="flex items-center gap-2">
-                <img src="${u.profileImage}" class="w-8 h-8 rounded-full border-2 border-red-500" loading="lazy" decoding="async">
+                ${avatarHTML({ src: u.profileImage, sizeClass: 'w-8 h-8', extraPhotoClass: 'border-2 border-red-500', photoAttrs: ' loading="lazy" decoding="async"' })}
                 <div><p class="font-medium text-xs">${escapeHtml(u.username)}</p><p class="text-[10px] text-gray-400">ID: ${u.customId}</p></div>
             </div>
             <button class="settings-unblock-btn bg-gray-600 hover:bg-gray-700 text-white text-[10px] py-1 px-2.5 rounded-full" data-user-id="${u._id}"><i class="fas fa-unlock mr-1"></i>رفع الحظر</button>
@@ -9182,7 +9201,7 @@ function updateUIWithUserData(userData) {
 
     const profileImgEl = document.getElementById('profileImage');
     if (profileImgEl) {
-        profileImgEl.src = userData.profileImage;
+        setAvatarPhotoSrc(profileImgEl, userData.profileImage);
         applyFrameToAvatar(profileImgEl, userData.activeFrameClass);
     }
 
@@ -10945,7 +10964,7 @@ socket.on('publicGiftAnnouncement', (data) => {
     toast.style.top = `${80 + existing.length * 50}px`;
     toast.innerHTML = `
         <div class="flex items-center gap-2 bg-gradient-to-r from-pink-600/90 to-purple-600/90 border border-pink-400/40 rounded-full px-4 py-2 text-xs shadow-lg backdrop-blur-sm">
-            <img src="${data.senderProfileImage}" class="w-5 h-5 rounded-full">
+            ${avatarHTML({ src: data.senderProfileImage, sizeClass: 'w-5 h-5' })}
             ${giftVisual}
             <span><b>${escapeHtml(data.senderUsername)}</b> أرسل ${data.giftName} 🎉 ${data.audienceText}</span>
         </div>
@@ -11582,7 +11601,7 @@ function renderProfileHubBody(u) {
     const completionPct = Math.round((completionChecks.filter(Boolean).length / completionChecks.length) * 100);
 
     body.innerHTML = `
-        <div class="profile-hub-cover" style="${u.coverImage ? `background-image:url('${u.coverImage}')` : ''}">
+        <div class="profile-hub-cover" style="${isAllowedAvatarSrc(u.coverImage) ? `background-image:url('${escapeHtml(u.coverImage)}')` : ''}">
             <div class="profile-hub-cover-tools">
                 ${v
                     ? `<button id="profile-hub-visitor-back-btn" class="profile-hub-icon-btn" title="رجوع"><i class="fas fa-arrow-right"></i></button>`
@@ -12278,7 +12297,7 @@ function startAgentTransferFlow(profile, prefillUser = null) {
         foundUser = user;
         document.getElementById('at-confirm-card').innerHTML = `
             <div class="bg-black/30 rounded-xl p-3 flex items-center gap-3 mb-3">
-                <img src="${user.profileImage}" class="w-12 h-12 rounded-full object-cover">
+                ${avatarHTML({ src: user.profileImage, sizeClass: 'w-12 h-12' })}
                 <div class="flex-1 min-w-0">
                     <p class="font-bold truncate">${escapeHtml(user.username)}</p>
                     <p class="text-xs text-gray-400">ID: ${escapeHtml(user.customId)}</p>
@@ -12397,7 +12416,7 @@ async function openAgentListSheet() {
             listEl.innerHTML = agentsResult.data.agents.map(a => `
                 <div class="agent-card flex items-center gap-2.5 bg-gray-900/60 border border-gray-700 rounded-xl p-2.5 mb-2">
                     <span class="relative flex-none w-11 h-11">
-                        <img src="${a.user?.profileImage}" class="w-11 h-11 rounded-full object-cover">
+                        ${avatarHTML({ src: a.user?.profileImage, sizeClass: 'w-11 h-11' })}
                         <span class="absolute bottom-0 left-0 w-2.5 h-2.5 rounded-full border-2 border-gray-900 ${a.online ? 'bg-green-500' : 'bg-gray-500'}"></span>
                     </span>
                     <div class="flex-1 min-w-0">
@@ -12725,7 +12744,7 @@ function renderLiveNowRowHTML(liveNow) {
             ${liveNow.map(u => `
                 <div class="follow-live-now-item" data-host-id="${u._id}" data-room-id="${u.roomId}" data-room-name="${escapeHtml(u.roomName || '')}" data-cover="${escapeHtml(u.roomCoverImage || '')}" data-private="${u.roomIsPrivate ? '1' : '0'}">
                     <div class="follow-live-now-avatar-wrap">
-                        <img src="${giftImg(u.profileImage, 52)}" alt="${escapeHtml(u.username)}" loading="lazy" decoding="async">
+                        ${avatarHTML({ src: u.profileImage, fetchSize: 52, wrapStyle: '--size:100%', photoAttrs: ` alt="${escapeHtml(u.username)}" loading="lazy" decoding="async"` })}
                         <span class="follow-live-now-badge">مباشر</span>
                     </div>
                     <span class="follow-live-now-name">${escapeHtml(u.username)}</span>
@@ -12760,7 +12779,7 @@ function updateLiveNowStrip(hostId, isLive, room) {
     liveRow.insertAdjacentHTML('beforeend', `
         <div class="follow-live-now-item" data-host-id="${hostId}" data-room-id="${room.id}" data-room-name="${escapeHtml(room.name || '')}" data-cover="${escapeHtml(room.coverImage || '')}" data-private="${room.isPrivate ? '1' : '0'}">
             <div class="follow-live-now-avatar-wrap">
-                <img src="${giftImg(room.host.profileImage, 52)}" alt="${escapeHtml(room.host.username)}" loading="lazy" decoding="async">
+                ${avatarHTML({ src: room.host.profileImage, fetchSize: 52, wrapStyle: '--size:100%', photoAttrs: ` alt="${escapeHtml(room.host.username)}" loading="lazy" decoding="async"` })}
                 <span class="follow-live-now-badge">مباشر</span>
             </div>
             <span class="follow-live-now-name">${escapeHtml(room.host.username)}</span>
@@ -13025,9 +13044,9 @@ function showProfileEditSheet(u) {
             </div>
             <div class="flex-1 overflow-y-auto p-4 space-y-4" id="profile-edit-scroll">
                 <div class="profile-edit-media-block">
-                    <div id="profile-edit-cover-preview" class="profile-edit-cover-preview" style="${u.coverImage ? `background-image:url('${u.coverImage}')` : ''}" title="تغيير الغلاف"></div>
+                    <div id="profile-edit-cover-preview" class="profile-edit-cover-preview" style="${isAllowedAvatarSrc(u.coverImage) ? `background-image:url('${escapeHtml(u.coverImage)}')` : ''}" title="تغيير الغلاف"></div>
                     <div class="profile-edit-avatar-wrap">
-                        <img id="profile-edit-avatar-preview" src="${u.profileImage}" class="profile-edit-avatar-preview" title="تغيير الصورة الشخصية">
+                        ${avatarHTML({ src: u.profileImage, extraPhotoClass: 'profile-edit-avatar-preview', wrapStyle: '--size:72px', photoAttrs: ' id="profile-edit-avatar-preview" title="تغيير الصورة الشخصية"' })}
                     </div>
                 </div>
                 <input type="file" id="profile-edit-cover-file" accept="image/*" class="hidden">
@@ -13204,7 +13223,7 @@ function showProfileEditSheet(u) {
                 const response = await fetch('/api/users/updateProfilePicture', { method: 'PATCH', headers: { 'Authorization': `Bearer ${token}` }, body: formData });
                 const result = await response.json();
                 if (response.ok) {
-                    document.getElementById('profile-edit-avatar-preview').src = result.data.user.profileImage;
+                    setAvatarPhotoSrc(document.getElementById('profile-edit-avatar-preview'), result.data.user.profileImage);
                     localStorage.setItem('user', JSON.stringify(result.data.user));
                     showNotification('تم تحديث الصورة الشخصية ✅', 'success');
                 } else {
@@ -13223,7 +13242,7 @@ function showProfileEditSheet(u) {
                 const response = await fetch('/api/users/updateCoverImage', { method: 'PATCH', headers: { 'Authorization': `Bearer ${token}` }, body: formData });
                 const result = await response.json();
                 if (response.ok) {
-                    document.getElementById('profile-edit-cover-preview').style.backgroundImage = `url('${result.data.user.coverImage}')`;
+                    document.getElementById('profile-edit-cover-preview').style.backgroundImage = isAllowedAvatarSrc(result.data.user.coverImage) ? `url('${escapeHtml(result.data.user.coverImage)}')` : '';
                     localStorage.setItem('user', JSON.stringify(result.data.user));
                     showNotification('تم تحديث الغلاف ✅', 'success');
                 } else {
@@ -14137,7 +14156,7 @@ function showSupportLevelInfoModal(kind, info, profileImage, username) {
                     </div>
                     <div class="support-hero-mid">
                         <div class="support-hero-avatar-frame">
-                            <img src="${profileImage || DEFAULT_AVATAR_URL}" class="support-hero-avatar" data-avatar-fallback="1">
+                            ${avatarHTML({ src: profileImage, extraPhotoClass: 'support-hero-avatar', wrapStyle: '--size:58px' })}
                             <span class="support-hero-badge-corner"><img src="${badgeImg}" alt=""></span>
                         </div>
                         <div class="support-hero-identity">
@@ -14627,7 +14646,7 @@ function fanClubHeroHTML(s, ownerProfileImage, extraHTML = '') {
     const seatHTML = s.currentLeader ? `
         <button type="button" id="fanclub-topfan-seat-btn" class="fanclub-topfan-seat" title="المعجب الأول: ${escapeHtml(s.currentLeader.username)}">
             <span class="fanclub-topfan-crown">👑</span>
-            <img src="${s.currentLeader.profileImage}" class="fanclub-topfan-avatar profile-frame-contributor" data-avatar-fallback>
+            ${avatarHTML({ src: s.currentLeader.profileImage, extraPhotoClass: 'fanclub-topfan-avatar profile-frame-contributor', wrapStyle: '--size:46px' })}
         </button>
     ` : `
         <button type="button" id="fanclub-topfan-seat-btn" class="fanclub-topfan-seat fanclub-topfan-seat-empty" title="مقعد المعجب الأول فارغ">
@@ -14638,7 +14657,7 @@ function fanClubHeroHTML(s, ownerProfileImage, extraHTML = '') {
         <div class="fanclub-hero">
             <div class="fanclub-hero-pair">
                 <span class="fanclub-owner-frame">
-                    <img src="${ownerProfileImage}" class="fanclub-owner-avatar ${s.ownerActiveFrameClass || ''}" data-avatar-fallback>
+                    ${avatarHTML({ src: ownerProfileImage, extraPhotoClass: `fanclub-owner-avatar ${s.ownerActiveFrameClass || ''}`, wrapStyle: '--size:100%' })}
                 </span>
                 ${seatHTML}
             </div>
@@ -15600,7 +15619,7 @@ function showFollowPromptModal(userId, username, profileImage) {
     modal.className = 'fixed inset-0 bg-black/50 flex items-center justify-center z-[350] p-4';
     modal.innerHTML = `
         <div class="follow-prompt-card">
-            <img src="${profileImage}" class="follow-prompt-avatar">
+            ${avatarHTML({ src: profileImage, extraPhotoClass: 'follow-prompt-avatar', wrapStyle: '--size:72px' })}
             <p class="follow-prompt-text">هل تودّ متابعة <b>${escapeHtml(username)}</b>؟</p>
             <button type="button" id="follow-prompt-follow-btn" class="follow-prompt-follow-btn"><i class="fas fa-plus"></i> متابعة</button>
             <button type="button" id="follow-prompt-dismiss-btn" class="follow-prompt-dismiss-btn">ليس الآن</button>
@@ -15702,7 +15721,7 @@ async function showFullProfilePage(userId) {
 
         const body = document.getElementById('full-profile-body');
         body.innerHTML = `
-            <div class="full-profile-cover" style="${u.coverImage ? `background-image:url('${u.coverImage}')` : ''}">
+            <div class="full-profile-cover" style="${isAllowedAvatarSrc(u.coverImage) ? `background-image:url('${escapeHtml(u.coverImage)}')` : ''}">
                 <div class="full-profile-avatar-wrap">
                     ${avatarHTML({ src: u.profileImage, frameClass: u.activeFrameClass, sizeClass: 'full-profile-avatar', photoAttrs: ` data-user-id="${u._id}"` })}
                 </div>
@@ -16005,7 +16024,7 @@ async function showQuickGiftPicker(targetUserId, targetUsername) {
             if (!btn) return;
             const d = res.data;
             document.getElementById('quick-gift-supporters-avatars').innerHTML = d.contributors.slice(0, 5)
-                .map(c => `<img src="${c.profileImage}" class="quick-gift-supporter-avatar">`).join('');
+                .map(c => avatarHTML({ src: c.profileImage, sizeClass: 'quick-gift-supporter-avatar' })).join('');
             document.getElementById('quick-gift-supporters-text').textContent =
                 `تمت مساعدته من ${d.contributorsCount.toLocaleString('en-US')} ${d.contributorsCount === 1 ? 'شخص' : 'أشخاص'}`;
             btn.classList.remove('hidden');
@@ -22309,7 +22328,7 @@ function updateChatHeader(chatData) {
         const avatar = document.getElementById('chat-user-avatar');
         const chatModal = document.getElementById('private-chat-modal');
         
-        if (avatar) avatar.src = otherParticipant.profileImage;
+        if (avatar) setAvatarPhotoSrc(avatar, otherParticipant.profileImage);
         if (chatModal) {
             chatModal.dataset.otherUserId = otherParticipant._id;
             chatModal.dataset.otherUserOnline = String(!!otherParticipant.isOnline);
@@ -22381,7 +22400,7 @@ async function loadChatUserData(userId) {
                 const name = document.getElementById('chat-user-name');
                 const chatModal = document.getElementById('private-chat-modal');
                 
-                if (avatar) { avatar.src = user.profileImage; applyFrameToAvatar(avatar, user.activeFrameClass); }
+                if (avatar) { setAvatarPhotoSrc(avatar, user.profileImage); applyFrameToAvatar(avatar, user.activeFrameClass); }
                 if (chatModal) chatModal.dataset.isBot = user.isBot ? 'true' : 'false';
 
                 if (user.isBot) {
@@ -24239,7 +24258,7 @@ function displayPrivateMessage(message, isMyMessage = false) {
         <div class="max-w-xs md:max-w-md ${isMyMessage ? 'bg-purple-600' : 'bg-gray-700'} rounded-2xl p-3 ${isMyMessage ? 'rounded-tr-none' : 'rounded-tl-none'}">
             ${!isMyMessage ? `
                 <div class="flex items-center gap-2 mb-1">
-                    <img src="${message.sender?.profileImage || 'https://via.placeholder.com/20'}" class="w-5 h-5 rounded-full">
+                    ${avatarHTML({ src: message.sender?.profileImage, sizeClass: 'w-5 h-5' })}
                     <span class="text-xs font-bold">${escapeHtml(message.sender?.username || 'مستخدم')}</span>
                 </div>
             ` : ''}
