@@ -48,7 +48,7 @@ exports.getEligiblePopup = async (req, res) => {
             success: true,
             popup: {
                 _id: chosen._id, imageUrl: chosen.imageUrl, title: chosen.title, text: chosen.text,
-                action: chosen.action
+                buttonLabel: chosen.buttonLabel, action: chosen.action
             }
         });
     } catch (error) {
@@ -120,13 +120,15 @@ exports.adminListPopups = async (req, res) => {
 
 exports.adminCreatePopup = async (req, res) => {
     try {
-        if (!req.file) return res.status(400).json({ success: false, message: 'يرجى اختيار صورة الإعلان' });
-
-        const { assertRealType, uploadAnnouncementPopupImage } = require('../utils/cloudinary');
-        try {
-            assertRealType(req.file.buffer, ['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
-        } catch (typeErr) {
-            return res.status(400).json({ success: false, message: typeErr.message });
+        // ✅ الصورة اختيارية الآن — نافذة نص فقط مسموحة (بطاقة مدمجة بلا صورة بالعميل)
+        let uploaded = null;
+        if (req.file) {
+            const { assertRealType } = require('../utils/cloudinary');
+            try {
+                assertRealType(req.file.buffer, ['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+            } catch (typeErr) {
+                return res.status(400).json({ success: false, message: typeErr.message });
+            }
         }
 
         const action = parseActionInput(req.body);
@@ -149,18 +151,22 @@ exports.adminCreatePopup = async (req, res) => {
             return res.status(400).json({ success: false, message: 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية' });
         }
 
-        const uploaded = await uploadAnnouncementPopupImage(req.file.buffer);
+        if (req.file) {
+            const { uploadAnnouncementPopupImage } = require('../utils/cloudinary');
+            uploaded = await uploadAnnouncementPopupImage(req.file.buffer);
+        }
 
         const popup = await AnnouncementPopup.create({
-            imageUrl: uploaded.secure_url,
+            imageUrl: uploaded ? uploaded.secure_url : '',
             title: (req.body.title || '').trim(),
             text: (req.body.text || '').trim(),
+            buttonLabel: (req.body.buttonLabel || '').trim() || 'اذهب',
             action,
             audience: req.body.audience || 'all',
             from, to,
             frequency: req.body.frequency || 'once_per_day',
             priority: Number.isFinite(parseInt(req.body.priority, 10)) ? parseInt(req.body.priority, 10) : 0,
-            enabled: req.body.enabled !== 'false',
+            enabled: req.body.enabled !== 'false' && req.body.enabled !== false,
             createdBy: req.admin._id
         });
 
@@ -222,6 +228,7 @@ exports.adminUpdatePopup = async (req, res) => {
         popup.imageUrl = imageUrl;
         if (req.body.title !== undefined) popup.title = req.body.title.trim();
         if (req.body.text !== undefined) popup.text = req.body.text.trim();
+        if (req.body.buttonLabel !== undefined) popup.buttonLabel = req.body.buttonLabel.trim() || 'اذهب';
         popup.action = action;
         if (req.body.audience !== undefined) popup.audience = req.body.audience;
         popup.from = from;

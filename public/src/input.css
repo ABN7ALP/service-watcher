@@ -8146,22 +8146,31 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 }
 .daily-checkin-claim-btn:disabled { opacity: .6; cursor: default; }
 
-/* ✅ feat/announcement-popups: نافذة إعلان منبثقة من الأدمن — صورة بملء البطاقة + عنوان/نص
-   اختياريان أسفلها، زر إغلاق دائري بنفس طراز × نافذة الدخول اليومي */
+/* ✅ feat/announcement-popups: نافذة إعلان منبثقة من الأدمن. مع صورة: الصورة تملأ أعلى البطاقة
+   بنسبة 4:5 (object-fit: cover)، النص أسفلها. بلا صورة: بطاقة مدمجة بحجم نصها فقط (لا صندوق
+   فارغ) — راجع مراجعة PR #175 بند 1. زر إغلاق دائري بنفس طراز × نافذة الدخول اليومي. */
 .announcement-popup-card {
     position: relative; width: 100%; max-width: 320px;
-    background: #1c1233; border: 1px solid #3a2b5e; border-radius: 18px; padding: 10px;
+    background: #1c1233; border: 1px solid #3a2b5e; border-radius: 18px; overflow: hidden;
     font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, sans-serif; color: #f3edff;
 }
+.announcement-popup-card.announcement-popup-clickable { cursor: pointer; }
 .announcement-popup-close-btn {
     position: absolute; top: -12px; inset-inline-end: -12px; width: 30px; height: 30px; z-index: 1;
     border-radius: 50%; border: 2px solid #1c1233; background: rgba(0,0,0,.65); color: #f3edff;
     font-size: 17px; line-height: 1; cursor: pointer;
 }
-.announcement-popup-image-wrap { border-radius: 12px; overflow: hidden; line-height: 0; }
-.announcement-popup-image-wrap.announcement-popup-clickable { cursor: pointer; }
-.announcement-popup-image { width: 100%; height: auto; display: block; }
-.announcement-popup-title { margin-top: 10px; font-weight: 800; font-size: 15px; text-align: center; }
+.announcement-popup-image-wrap { aspect-ratio: 4 / 5; overflow: hidden; line-height: 0; }
+.announcement-popup-image { width: 100%; height: 100%; display: block; object-fit: cover; }
+.announcement-popup-body { padding: 14px; }
+/* ✅ بلا صورة: بطاقة مدمجة بحشو أسفل الزر العائم يكفي ليبتعد الهامش عن مجال × */
+.announcement-popup-card-compact .announcement-popup-body { padding-top: 22px; }
+.announcement-popup-title { font-weight: 800; font-size: 15px; text-align: center; }
 .announcement-popup-text { margin-top: 4px; font-size: 12.5px; color: #c9bfe0; text-align: center; }
+.announcement-popup-text:first-child { margin-top: 0; }
+.announcement-popup-cta-btn {
+    display: block; width: 100%; margin-top: 12px; padding: 10px 0; border: none; border-radius: 10px;
+    font: 800 14px "Tajawal", inherit; color: #2b1600; background: linear-gradient(#fbbf24, #f59e0b); cursor: pointer;
+}
 
 

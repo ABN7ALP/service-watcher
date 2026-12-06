@@ -23,6 +23,7 @@ function makePopup(overrides = {}) {
     return {
         _id: 'p1', enabled: true, audience: 'all', frequency: 'once_per_day', priority: 0,
         from: new Date('2026-01-01'), to: new Date('2026-12-31'), createdAt: new Date('2026-01-01'),
+        buttonLabel: 'اذهب',
         ...overrides
     };
 }
@@ -141,7 +142,7 @@ describe('getEligiblePopup', () => {
         const res = makeRes();
         await announcementPopupController.getEligiblePopup(req, res);
 
-        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, popup: expect.objectContaining({ _id: 'p2' }) }));
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, popup: expect.objectContaining({ _id: 'p2', buttonLabel: 'اذهب' }) }));
         expect(upsertSpy).toHaveBeenCalledWith(
             expect.objectContaining({ user: 'u1', popup: 'p2' }),
             expect.objectContaining({ $set: expect.objectContaining({ lastSeenAt: expect.any(Date) }) }),
@@ -243,6 +244,64 @@ describe('validateActionTarget', () => {
     test('نوع إجراء غير معروف: مرفوض', async () => {
         const err = await announcementPopupController.validateActionTarget({ type: 'external_url' });
         expect(err).toMatch(/نوع الإجراء غير صالح/);
+    });
+});
+
+// =====================================================
+// ✅ adminCreatePopup — الصورة اختيارية الآن (مراجعة PR #175 — بند 1)؛ لا نداء Cloudinary
+// إطلاقاً بلا ملف، فلا حاجة لمحاكاة رفع الصور هنا
+// =====================================================
+describe('adminCreatePopup — نافذة نصية بلا صورة', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    function makeReqRes(body) {
+        const req = { file: null, body, admin: { _id: 'admin1' }, ip: '127.0.0.1' };
+        const res = makeRes();
+        return { req, res };
+    }
+
+    test('بلا req.file: تُنشَأ النافذة بنجاح بـimageUrl فارغ، لا رسالة خطأ "يرجى اختيار صورة"', async () => {
+        const AdminLog = require('../../models/AdminLog');
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+        const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p1', title: 'عرض خاص', audience: 'all' });
+
+        const { req, res } = makeReqRes({
+            title: 'عرض خاص', text: 'نص فقط بلا صورة', action: { type: 'none' },
+            from: '2026-01-01', to: '2026-12-31'
+        });
+        await announcementPopupController.adminCreatePopup(req, res);
+
+        expect(res.status).not.toHaveBeenCalledWith(400);
+        expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: '', buttonLabel: 'اذهب' }));
+        expect(res.status).toHaveBeenCalledWith(201);
+    });
+
+    test('buttonLabel مخصَّص من الأدمن يُحفَظ كما هو', async () => {
+        const AdminLog = require('../../models/AdminLog');
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+        const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p1', title: '', audience: 'all' });
+
+        const { req, res } = makeReqRes({
+            action: { type: 'shop' }, buttonLabel: 'تسوّق الآن',
+            from: '2026-01-01', to: '2026-12-31'
+        });
+        await announcementPopupController.adminCreatePopup(req, res);
+
+        expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ buttonLabel: 'تسوّق الآن' }));
+    });
+
+    test('buttonLabel فارغ: يُستبدَل بالقيمة الافتراضية "اذهب"', async () => {
+        const AdminLog = require('../../models/AdminLog');
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+        const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p1', title: '', audience: 'all' });
+
+        const { req, res } = makeReqRes({
+            action: { type: 'none' }, buttonLabel: '   ',
+            from: '2026-01-01', to: '2026-12-31'
+        });
+        await announcementPopupController.adminCreatePopup(req, res);
+
+        expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ buttonLabel: 'اذهب' }));
     });
 });
 

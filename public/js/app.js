@@ -9580,29 +9580,46 @@ function closeAnnouncementPopup() {
     document.getElementById('announcement-popup-modal')?.remove();
 }
 
+// ✅ طلب صريح (مراجعة PR #175 — بند 1): رابط Cloudinary الحقيقي (يحوي /upload/) يُحوَّل
+// بـf_auto,q_auto,w_720 (720 يغطي ارتفاع صورة 4:5 بعرض بطاقة حتى ~400px على شاشة retina)،
+// نفس نمط giftImg أعلاه بالضبط — أي رابط غير Cloudinary يُترَك كما هو بلا تحويل
+function announcementPopupImg(url) {
+    if (typeof url !== 'string' || !url) return url;
+    const marker = '/upload/';
+    const idx = url.indexOf(marker);
+    if (idx === -1) return url;
+    return url.slice(0, idx + marker.length) + 'f_auto,q_auto,w_720/' + url.slice(idx + marker.length);
+}
+
 function showAnnouncementPopupModal(popup) {
     document.getElementById('announcement-popup-modal')?.remove();
     const hasAction = popup.action && popup.action.type && popup.action.type !== 'none';
+    const hasImage = !!popup.imageUrl;
     const modal = document.createElement('div');
     modal.id = 'announcement-popup-modal';
     modal.className = 'fixed inset-0 bg-black/60 z-[400] flex items-center justify-center p-4';
-    // 🛡️ "ترميز كل النص" بالمواصفة — title/text عربيان حرّان من الأدمن، يُمرَّران دوماً عبر
-    // escapeHtml قبل أي إدخال بالـDOM (لا innerHTML خام لأي منهما تحت أي ظرف)
+    // 🛡️ "ترميز كل النص" بالمواصفة — title/text/buttonLabel عربيون أحرار من الأدمن، يُمرَّرون
+    // دوماً عبر escapeHtml قبل أي إدخال بالـDOM (لا innerHTML خام لأي منهم تحت أي ظرف)
     modal.innerHTML = `
-        <div class="announcement-popup-card">
+        <div class="announcement-popup-card ${hasImage ? '' : 'announcement-popup-card-compact'} ${hasAction ? 'announcement-popup-clickable' : ''}">
             <button type="button" id="announcement-popup-close-btn" class="announcement-popup-close-btn">×</button>
-            <div id="announcement-popup-image-wrap" class="announcement-popup-image-wrap ${hasAction ? 'announcement-popup-clickable' : ''}">
-                <img src="${escapeHtml(popup.imageUrl)}" alt="" class="announcement-popup-image" loading="lazy" decoding="async">
+            ${hasImage ? `
+            <div class="announcement-popup-image-wrap">
+                <img src="${escapeHtml(announcementPopupImg(popup.imageUrl))}" alt="" class="announcement-popup-image" loading="lazy" decoding="async">
+            </div>` : ''}
+            <div class="announcement-popup-body">
+                ${popup.title ? `<p class="announcement-popup-title">${escapeHtml(popup.title)}</p>` : ''}
+                ${popup.text ? `<p class="announcement-popup-text">${escapeHtml(popup.text)}</p>` : ''}
+                ${hasAction ? `<button type="button" id="announcement-popup-cta-btn" class="announcement-popup-cta-btn">${escapeHtml(popup.buttonLabel || 'اذهب')}</button>` : ''}
             </div>
-            ${popup.title ? `<p class="announcement-popup-title">${escapeHtml(popup.title)}</p>` : ''}
-            ${popup.text ? `<p class="announcement-popup-text">${escapeHtml(popup.text)}</p>` : ''}
         </div>
     `;
     document.body.appendChild(modal);
     modal.addEventListener('click', (e) => { if (e.target.id === 'announcement-popup-modal') closeAnnouncementPopup(); });
-    document.getElementById('announcement-popup-close-btn').addEventListener('click', () => closeAnnouncementPopup());
+    document.getElementById('announcement-popup-close-btn').addEventListener('click', (e) => { e.stopPropagation(); closeAnnouncementPopup(); });
     if (hasAction) {
-        document.getElementById('announcement-popup-image-wrap').addEventListener('click', () => {
+        document.querySelector('.announcement-popup-card').addEventListener('click', (e) => {
+            if (e.target.id === 'announcement-popup-close-btn') return;
             closeAnnouncementPopup();
             runAnnouncementPopupAction(popup.action);
         });

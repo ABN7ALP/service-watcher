@@ -24,9 +24,12 @@ const audienceEnum = ['all', 'new_accounts', 'female', 'male'];
 const frequencyEnum = ['once_per_user', 'once_per_day'];
 
 const announcementPopupSchema = new mongoose.Schema({
-    imageUrl: { type: String, required: true },
+    // ✅ الصورة اختيارية — بلا صورة تُعرض بطاقة مدمجة بالعنوان/النص فقط (راجع showAnnouncementPopupModal)
+    imageUrl: { type: String, default: '' },
     title: { type: String, maxlength: 80, default: '' },
     text: { type: String, maxlength: 300, default: '' },
+    // ✅ نص زر الإجراء — يُعرض فقط لو action.type !== 'none' (راجع العميل)؛ الأدمن يُخصِّصه، "اذهب" افتراضياً
+    buttonLabel: { type: String, maxlength: 30, default: 'اذهب' },
     action: { type: actionSchema, default: () => ({ type: 'none', targetId: '' }) },
     audience: { type: String, enum: audienceEnum, default: 'all' },
     from: { type: Date, required: true },
