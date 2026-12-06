@@ -19,4 +19,12 @@ function isAllowedImageUrl(url) {
     }
 }
 
-module.exports = { isAllowedImageUrl };
+// ✅ راجع #181: نفس المسار الثابت الوحيد الذي يستخدمه العميل احتياطياً (DEFAULT_AVATAR_URL
+// بـapp.js) — استثناء حرفي واحد فقط (لا أي مسار محلي آخر، بخلاف isAllowedCosmeticAssetUrl
+// الأوسع المخصَّص لمدخل أدمن موثوق) كي لا يُفتَح باب لمسارات محلية عشوائية بحقل يتحكّم به المستخدم
+const DEFAULT_USER_AVATAR_PATH = '/images/default-avatar.webp';
+function isAllowedUserImageUrl(url) {
+    return url === DEFAULT_USER_AVATAR_PATH || isAllowedImageUrl(url);
+}
+
+module.exports = { isAllowedImageUrl, isAllowedUserImageUrl, DEFAULT_USER_AVATAR_PATH };

@@ -1,6 +1,6 @@
 // ملف: mediaUrl.test.js
 // 🛡️ fix/user-image-safety: الحارس الموحَّد لكل رابط صورة مستخدم — Cloudinary سحابتنا فقط أو فارغ
-const { isAllowedImageUrl } = require('../mediaUrl');
+const { isAllowedImageUrl, isAllowedUserImageUrl, DEFAULT_USER_AVATAR_PATH } = require('../mediaUrl');
 
 describe('isAllowedImageUrl', () => {
     const OLD_ENV = process.env.CLOUDINARY_CLOUD_NAME;
@@ -55,5 +55,25 @@ describe('isAllowedImageUrl', () => {
         delete process.env.CLOUDINARY_CLOUD_NAME;
         expect(isAllowedImageUrl('https://res.cloudinary.com/dntlt5xry/image/upload/v1/x.webp')).toBe(false);
         process.env.CLOUDINARY_CLOUD_NAME = saved;
+    });
+});
+
+describe('isAllowedUserImageUrl', () => {
+    const OLD_ENV = process.env.CLOUDINARY_CLOUD_NAME;
+    beforeAll(() => { process.env.CLOUDINARY_CLOUD_NAME = 'dntlt5xry'; });
+    afterAll(() => { process.env.CLOUDINARY_CLOUD_NAME = OLD_ENV; });
+
+    test('مسار الصورة الافتراضية الثابت نفسه مسموح به', () => {
+        expect(isAllowedUserImageUrl(DEFAULT_USER_AVATAR_PATH)).toBe(true);
+    });
+
+    test('مسار محلي آخر غير المسار الثابت مرفوض — لا فتح لأي مسار محلي عشوائي', () => {
+        expect(isAllowedUserImageUrl('/images/other.png')).toBe(false);
+        expect(isAllowedUserImageUrl('/images/default-avatar.png')).toBe(false);
+    });
+
+    test('يفوّض لـisAllowedImageUrl لباقي الحالات (Cloudinary سحابتنا مقبول، خارجي مرفوض)', () => {
+        expect(isAllowedUserImageUrl('https://res.cloudinary.com/dntlt5xry/image/upload/v1/x.webp')).toBe(true);
+        expect(isAllowedUserImageUrl('https://evil.example.com/x.png')).toBe(false);
     });
 });

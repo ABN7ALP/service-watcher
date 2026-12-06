@@ -140,6 +140,10 @@ mongoose.connect(process.env.MONGODB_URI)
         // للتزامن مع مسار المتابعة الجديد العامل بالتوازي بصرف النظر عن اكتمال هذا الترحيل)
         await require('./utils/followMigration').resolveMigrationStartup();
 
+        // 🛡️ راجع #181: تفريغ profileImage/coverImage القديمة غير المسموحة (ما قبل isAllowedUserImageUrl)
+        // — تحكّم مُشغِّل صريح عبر IMAGE_URL_CLEANUP (off|dry|apply)، إضافي بالكامل ولا يحجب شيئاً
+        await require('./utils/imageUrlCleanupJob').resolveStartup();
+
         // 🛡️ fanclub-v2: يُعيد حساب عدّادي User.fanClub.memberCount/activeCount تصحيحاً دورياً —
         // إضافي بالكامل تماماً كترحيل المتابعة أعلاه (راجع fanClubV2Migration.js)
         await require('./utils/fanClubV2Migration').resolveMigrationStartup();

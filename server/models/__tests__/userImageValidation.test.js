@@ -56,4 +56,33 @@ describe('User.profileImage / coverImage — validation', () => {
         const err = u.validateSync();
         expect(err?.errors?.coverImage).toBeDefined();
     });
+
+    test('مسار الصورة الافتراضية الثابت مقبول لكلا الحقلين', () => {
+        const u = makeUser({
+            profileImage: '/images/default-avatar.webp',
+            coverImage: '/images/default-avatar.webp'
+        });
+        const err = u.validateSync();
+        expect(err?.errors?.profileImage).toBeUndefined();
+        expect(err?.errors?.coverImage).toBeUndefined();
+    });
+
+    // 🛡️ راجع #181 — إصلاح خطر الانحدار: validateModifiedOnly يمنع رفض حفظ كامل المستند
+    // بسبب قيمة profileImage/coverImage قديمة غير مسموحة (من قبل isAllowedUserImageUrl) ما دام
+    // الحفظ الحالي لا يُعدِّل هذين الحقلين إطلاقاً — بدونه كان login/wallet/gift/checkin/follow
+    // (كل عملية تنتهي بـuser.save() لحقل آخر) ستفشل لأي مستخدم بصورة قديمة فاسدة
+    test('مستند بقيمة profileImage قديمة غير مسموحة لا يفشل عند validateSync لحقل آخر فقط (legacy ".png")', () => {
+        const u = makeUser({ profileImage: '/images/default-avatar.png' });
+        u.isNew = false; // محاكاة مستند موجود مسبقاً تم تحميله من قاعدة البيانات (قيمة قديمة لم تُعدَّل بهذا الحفظ)
+        u.unmarkModified('profileImage'); // profileImage لم يُلمَس بهذا الحفظ فعلياً — نفس ما يحدث بـ.save() حقيقي على مستند مُحمَّل
+        u.set('lastActive', new Date()); // تعديل حقل غير متعلّق تماماً بالصورة فقط
+        const err = u.validateSync();
+        expect(err).toBeUndefined();
+    });
+
+    test('مستند جديد بقيمة profileImage غير مسموحة يُرفَض دوماً (validateModifiedOnly لا يُضعِف حفظاً جديداً)', () => {
+        const u = makeUser({ profileImage: 'https://example.com/a.jpg' });
+        const err = u.validateSync();
+        expect(err?.errors?.profileImage).toBeDefined();
+    });
 });
