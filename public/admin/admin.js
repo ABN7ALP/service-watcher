@@ -1275,50 +1275,154 @@ class AdminDashboard {
     }
 
     // =====================================================
-    // ✅ feat/daily-checkin: هدايا الدخول اليومي — جدول افتراضي (7 أيام ثابتة) + حملات + أيام
-    // خاصة + مدة إعادة ظهور النافذة. حفظ كامل (PUT واحد يستبدل الحقل المُعدَّل بالكامل) بدل CRUD
-    // جزئي بالخادم — نفس فلسفة updateSystemSettings (مستند إعدادات واحد)
+    // ✅ fix/checkin-admin-simple: شاشة واحدة — معاينة حيّة + الأسبوع العادي (7 بطاقات) +
+    // المناسبات (حملات/أيام خاصة مُدمَجة بمفهوم واحد) + متقدم. نفس قواعد الخادم (السقوف،
+    // الأولوية، الاستلام الذري) بلا أي تعديل — هذا إعادة تصميم لواجهة الأدمن فقط
+    // (راجع server/controllers/adminController.js saveCheckinConfig، غير مُعدَّلة هنا)
     // =====================================================
-    rewardEditorRowHTML(reward, idPrefix) {
+
+    CHECKIN_THEME_PRESETS = {
+        normal: { label: 'عادي', primary: '#3b1d68', secondary: '#1c1233' },
+        ramadan: { label: 'رمضان', primary: '#0f3d2e', secondary: '#fbbf24' },
+        eid: { label: 'عيد', primary: '#7c2d12', secondary: '#fde68a' }
+    };
+
+    checkinThemeKeyFromColors(colors) {
+        const hit = Object.entries(this.CHECKIN_THEME_PRESETS)
+            .find(([, p]) => p.primary === colors?.primary && p.secondary === colors?.secondary);
+        return hit ? hit[0] : 'normal';
+    }
+
+    // ✅ يُدمِج campaigns (مدى تاريخين) + specialDays (يوم واحد) بمفهوم "مناسبة" واحد بالواجهة
+    // فقط — الخادم يبقى بنفس مخطَّطيه المنفصلين (راجع DailyCheckinConfig.js)
+    buildCheckinOccasions(config) {
+        const fromCampaign = (c) => ({ kind: 'range', _id: c._id, name: c.name, from: c.from, to: c.to, themeKey: this.checkinThemeKeyFromColors(c.themeColors), rewards: c.rewards });
+        const fromSpecial = (d) => ({ kind: 'single', _id: d._id, name: d.label, from: d.date, to: d.date, reward: d.reward });
+        return [...(config.campaigns || []).map(fromCampaign), ...(config.specialDays || []).map(fromSpecial)]
+            .sort((a, b) => new Date(a.from) - new Date(b.from));
+    }
+
+    // ✅ طلب صريح: "لا IDs" — رفوف/إطارات اختيارية بصور مصغّرة + أسماء فقط، لا معرّف Mongo خام
+    async ensureCheckinPickerData() {
+        if (this._checkinPickerData) return this._checkinPickerData;
+        const [cosRes, frameRes] = await Promise.all([this.api('GET', '/cosmetics'), this.api('GET', '/frames')]);
+        this._checkinPickerData = {
+            bubble: (cosRes.items || []).filter((i) => i.type === 'bubble'),
+            entrance: (cosRes.items || []).filter((i) => i.type === 'entrance'),
+            frame: frameRes.frames || []
+        };
+        return this._checkinPickerData;
+    }
+
+    renderCosmeticPickerChips(container, cosmeticType, onPick) {
+        const selectedId = container.dataset.selectedId || '';
+        const iconClass = cosmeticType === 'frame' ? 'fa-crown' : 'fa-comment-dots';
+        this.ensureCheckinPickerData().then((data) => {
+            const items = data[cosmeticType] || [];
+            container.innerHTML = items.length ? items.map((it) => {
+                const thumb = it.imageUrl || it.previewImage || it.staticUrl || it.assetUrl || '';
+                return `
+                    <button type="button" class="btn-action" data-pick-id="${it._id}"
+                        style="display:flex;flex-direction:column;align-items:center;gap:4px;width:64px;height:auto;padding:6px;border-radius:8px;border:2px solid ${it._id === selectedId ? '#fbbf24' : '#2a2f45'};background:#11131d;">
+                        ${thumb
+                            ? `<img src="${escapeHtml(thumb)}" data-pick-thumb loading="lazy" decoding="async" style="width:36px;height:36px;object-fit:contain;border-radius:6px;">`
+                            : `<i class="fas ${iconClass}" style="font-size:20px;color:#7c6ba3;"></i>`}
+                        <span style="font-size:10px;color:#cbd5e1;max-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.name)}</span>
+                    </button>
+                `;
+            }).join('') : '<p class="text-muted small">لا توجد عناصر — أضف من صفحة الفقاعات/الإطارات أولاً</p>';
+            container.querySelectorAll('img[data-pick-thumb]').forEach((img) => img.addEventListener('error', () => {
+                img.replaceWith(Object.assign(document.createElement('i'), { className: `fas ${iconClass}` , style: 'font-size:20px;color:#7c6ba3;' }));
+            }, { once: true }));
+            container.querySelectorAll('[data-pick-id]').forEach((chip) => chip.addEventListener('click', () => {
+                container.dataset.selectedId = chip.dataset.pickId;
+                container.querySelectorAll('[data-pick-id]').forEach((c) => { c.style.border = '2px solid #2a2f45'; });
+                chip.style.border = '2px solid #fbbf24';
+                onPick();
+            }));
+        });
+    }
+
+    rewardEditorHTML(reward, idPrefix) {
         const r = reward || { type: 'xp' };
+        const selVal = r.type === 'cosmetic' ? (r.cosmeticType || 'bubble') : (r.type || 'xp');
+        const isCosmetic = selVal !== 'xp' && selVal !== 'coins';
+        const opts = [['xp', 'XP'], ['coins', 'كوينز'], ['bubble', 'فقاعة'], ['frame', 'إطار'], ['entrance', 'دخولية']];
         return `
-            <div class="form" data-reward-row="${idPrefix}" style="border:1px solid #2a2f45;border-radius:8px;padding:8px;margin-bottom:6px;">
+            <div class="form" data-reward-editor="${idPrefix}" style="border:1px solid #2a2f45;border-radius:8px;padding:8px;">
                 <label>النوع
-                    <select class="form-control" id="${idPrefix}-type">
-                        <option value="xp" ${r.type === 'xp' ? 'selected' : ''}>XP</option>
-                        <option value="coins" ${r.type === 'coins' ? 'selected' : ''}>كوينز</option>
-                        <option value="cosmetic" ${r.type === 'cosmetic' ? 'selected' : ''}>تجميلي</option>
+                    <select class="form-control" data-rw="type">
+                        ${opts.map(([v, l]) => `<option value="${v}" ${selVal === v ? 'selected' : ''}>${l}</option>`).join('')}
                     </select>
                 </label>
-                <label>XP<input type="text" inputmode="numeric" class="form-control" id="${idPrefix}-xp" value="${r.xpAmount ?? ''}"></label>
-                <label>كوينز (سقف)<input type="text" inputmode="numeric" class="form-control" id="${idPrefix}-coins" value="${r.coinsAmount ?? ''}"></label>
-                <label>نوع التجميلي
-                    <select class="form-control" id="${idPrefix}-cosType">
-                        <option value="bubble" ${r.cosmeticType === 'bubble' ? 'selected' : ''}>فقاعة</option>
-                        <option value="entrance" ${r.cosmeticType === 'entrance' ? 'selected' : ''}>دخولية</option>
-                        <option value="frame" ${r.cosmeticType === 'frame' ? 'selected' : ''}>إطار</option>
-                    </select>
-                </label>
-                <label>معرّف العنصر (ObjectId)<input type="text" class="form-control" id="${idPrefix}-cosItem" value="${r.cosmeticItem || ''}" placeholder="من قائمة الفقاعات/الإطارات"></label>
-                <label>عدد الأيام<input type="text" inputmode="numeric" class="form-control" id="${idPrefix}-cosDays" value="${r.cosmeticDays ?? ''}"></label>
-                <label>تسمية (اختياري)<input type="text" class="form-control" id="${idPrefix}-label" value="${escapeHtml(r.label || '')}" placeholder="مثال: جائزة العيد الكبرى"></label>
+                <label data-rw-field="xp" style="display:${selVal === 'xp' ? 'block' : 'none'};">XP<input type="text" inputmode="numeric" class="form-control" data-rw="xp" value="${r.xpAmount ?? ''}"></label>
+                <label data-rw-field="coins" style="display:${selVal === 'coins' ? 'block' : 'none'};">كوينز<input type="text" inputmode="numeric" class="form-control" data-rw="coins" value="${r.coinsAmount ?? ''}"></label>
+                <p data-rw="coinsError" class="text-danger small" style="display:none;margin:2px 0 0;">تجاوز الحد الأقصى — 200 كوينز للهدية الواحدة</p>
+                <div data-rw-field="cosmetic" style="display:${isCosmetic ? 'block' : 'none'};margin-top:4px;">
+                    <label style="display:block;margin-bottom:4px;">العنصر</label>
+                    <div data-rw="cosmeticPicker" data-selected-id="${r.cosmeticItem || ''}" style="display:flex;flex-wrap:wrap;gap:6px;max-height:130px;overflow:auto;"></div>
+                    <label style="margin-top:6px;display:block;">عدد الأيام<input type="text" inputmode="numeric" class="form-control" data-rw="cosDays" value="${r.cosmeticDays ?? 1}" style="max-width:100px;"></label>
+                </div>
             </div>
         `;
     }
 
-    readRewardFromRow(idPrefix) {
-        const val = (id) => document.getElementById(`${idPrefix}-${id}`)?.value;
-        const num = (id) => { const v = parseFloat(val(id)); return Number.isFinite(v) ? v : undefined; };
-        const type = val('type');
-        const reward = { type, label: val('label') || '' };
-        if (type === 'xp') reward.xpAmount = num('xp') || 0;
-        if (type === 'coins') reward.coinsAmount = num('coins') || 0;
-        if (type === 'cosmetic') {
-            reward.cosmeticType = val('cosType');
-            reward.cosmeticItem = val('cosItem') || null;
-            reward.cosmeticDays = num('cosDays') || 1;
+    wireRewardEditor(idPrefix, onChange) {
+        const root = document.querySelector(`[data-reward-editor="${idPrefix}"]`);
+        if (!root) return;
+        const typeSel = root.querySelector('[data-rw="type"]');
+        const coinsInput = root.querySelector('[data-rw="coins"]');
+        const coinsError = root.querySelector('[data-rw="coinsError"]');
+        const checkCoinsCap = () => { coinsError.style.display = (parseInt(coinsInput.value) || 0) > 200 ? 'block' : 'none'; };
+        const refreshVisibility = () => {
+            const v = typeSel.value;
+            root.querySelector('[data-rw-field="xp"]').style.display = v === 'xp' ? 'block' : 'none';
+            root.querySelector('[data-rw-field="coins"]').style.display = v === 'coins' ? 'block' : 'none';
+            const isCos = v !== 'xp' && v !== 'coins';
+            root.querySelector('[data-rw-field="cosmetic"]').style.display = isCos ? 'block' : 'none';
+            if (isCos) this.renderCosmeticPickerChips(root.querySelector('[data-rw="cosmeticPicker"]'), v, onChange);
+        };
+        typeSel.addEventListener('change', () => { refreshVisibility(); onChange(); });
+        root.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => { checkCoinsCap(); onChange(); }));
+        refreshVisibility();
+        checkCoinsCap();
+    }
+
+    readRewardEditor(idPrefix) {
+        const root = document.querySelector(`[data-reward-editor="${idPrefix}"]`);
+        const type = root.querySelector('[data-rw="type"]').value;
+        if (type === 'xp') return { type: 'xp', xpAmount: parseInt(root.querySelector('[data-rw="xp"]').value) || 0 };
+        if (type === 'coins') return { type: 'coins', coinsAmount: parseInt(root.querySelector('[data-rw="coins"]').value) || 0 };
+        const picker = root.querySelector('[data-rw="cosmeticPicker"]');
+        return { type: 'cosmetic', cosmeticType: type, cosmeticItem: picker.dataset.selectedId || null, cosmeticDays: parseInt(root.querySelector('[data-rw="cosDays"]').value) || 1 };
+    }
+
+    // ✅ طلب صريح — بند 1: المعاينة تعكس آخر قسم عدَّله الأدمن (الأسبوع أو مناسبة مفتوحة) بنفس
+    // العنصر المشترك الذي يستخدمه العميل الحقيقي (DailyCheckinPopupRender)
+    updateCheckinPreview(rewards, theme) {
+        const mount = document.getElementById('checkinLivePreviewMount');
+        if (!mount || !window.DailyCheckinPopupRender) return;
+        const previewData = {
+            alreadyClaimedToday: false,
+            currentDay: 3,
+            cycle: rewards.map((reward, i) => ({ day: i + 1, reward, source: theme ? 'campaign' : 'default', claimed: i < 2, isToday: i === 2 })),
+            theme: theme ? { title: theme.label, name: theme.label, themeColors: { primary: theme.primary, secondary: theme.secondary } } : null,
+            popupReappearMinutes: this._checkinConfig?.popupReappearMinutes || 60
+        };
+        mount.innerHTML = '';
+        mount.appendChild(window.DailyCheckinPopupRender.buildCard(previewData, { closable: false, claimable: false }));
+    }
+
+    updateWeekCapNoteAndPreview() {
+        const rewards = [0, 1, 2, 3, 4, 5, 6].map((i) => this.readRewardEditor(`wk-${i}`));
+        const total = rewards.reduce((s, r) => s + (r.type === 'coins' ? (r.coinsAmount || 0) : 0), 0);
+        const note = document.querySelector('[data-week-cap-note]');
+        if (note) {
+            note.textContent = `إجمالي كوينز الأسبوع: ${total} / 1000`;
+            note.style.color = total > 1000 ? '#f87171' : '#9ca3af';
         }
-        return reward;
+        this.updateCheckinPreview(rewards, null);
+        return rewards;
     }
 
     async loadCheckinConfig() {
@@ -1327,47 +1431,37 @@ class AdminDashboard {
         try {
             const { config } = await this.api('GET', '/checkin-config');
             this._checkinConfig = config;
+            if (this._checkinOccasionEditing === undefined) this._checkinOccasionEditing = null;
             container.innerHTML = `
-                <div class="panel" style="margin-bottom:16px;">
-                    <h2>الجدول الافتراضي (يدور كل 7 أيام)</h2>
-                    <div id="checkinDefaultCycle">${config.defaultCycle.map((r, i) => this.rewardEditorRowHTML(r, `dc-${i}`)).join('')}</div>
-                    <button class="btn btn-primary" id="saveDefaultCycleBtn">حفظ الجدول الافتراضي</button>
+                <div class="panel" style="margin-bottom:16px;display:flex;justify-content:center;">
+                    <div id="checkinLivePreviewMount"></div>
                 </div>
                 <div class="panel" style="margin-bottom:16px;">
-                    <div class="page-header" style="margin-bottom:10px;"><h2 style="margin:0;">الحملات (رمضان مثلاً)</h2><button class="btn btn-primary" id="addCampaignBtn"><i class="fas fa-plus"></i> حملة جديدة</button></div>
-                    <div class="tablewrap"><table><thead><tr><th>الاسم</th><th>من</th><th>إلى</th><th>العنوان</th><th></th></tr></thead>
-                    <tbody>${config.campaigns.map((c) => `
-                        <tr>
-                            <td>${escapeHtml(c.name)}</td>
-                            <td>${new Date(c.from).toLocaleDateString('ar')}</td>
-                            <td>${new Date(c.to).toLocaleDateString('ar')}</td>
-                            <td>${escapeHtml(c.title || '')}</td>
-                            <td><button class="btn-action btn-edit" data-edit-campaign="${c._id}"><i class="fas fa-edit"></i></button>
-                                <button class="btn-action btn-delete" data-delete-campaign="${c._id}" data-name="${escapeHtml(c.name)}"><i class="fas fa-trash"></i></button></td>
-                        </tr>
-                    `).join('')}</tbody></table></div>
+                    <h2>الأسبوع العادي</h2>
+                    <div id="checkinWeekGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;">
+                        ${config.defaultCycle.map((r, i) => this.rewardEditorHTML(r, `wk-${i}`)).join('')}
+                    </div>
+                    <p data-week-cap-note class="text-muted small" style="margin-top:8px;"></p>
+                    <button class="btn btn-primary" id="saveWeekBtn" style="margin-top:4px;">حفظ الأسبوع العادي</button>
                 </div>
                 <div class="panel" style="margin-bottom:16px;">
-                    <div class="page-header" style="margin-bottom:10px;"><h2 style="margin:0;">الأيام الخاصة (العيد مثلاً)</h2><button class="btn btn-primary" id="addSpecialDayBtn"><i class="fas fa-plus"></i> يوم جديد</button></div>
-                    <div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>التسمية</th><th></th></tr></thead>
-                    <tbody>${config.specialDays.map((d) => `
-                        <tr>
-                            <td>${new Date(d.date).toLocaleDateString('ar')}</td>
-                            <td>${escapeHtml(d.label || '')}</td>
-                            <td><button class="btn-action btn-edit" data-edit-special="${d._id}"><i class="fas fa-edit"></i></button>
-                                <button class="btn-action btn-delete" data-delete-special="${d._id}" data-name="${escapeHtml(d.label || '')}"><i class="fas fa-trash"></i></button></td>
-                        </tr>
-                    `).join('')}</tbody></table></div>
+                    <div class="page-header" style="margin-bottom:10px;"><h2 style="margin:0;">المناسبات</h2><button class="btn btn-primary" id="addOccasionBtn"><i class="fas fa-plus"></i> مناسبة</button></div>
+                    <div id="checkinOccasionsList"></div>
                 </div>
                 <div class="panel">
-                    <h2>إعدادات النافذة</h2>
-                    <label>مدة الصمت بعد الإغلاق بـ× قبل إعادة الظهور (دقائق)<input type="text" inputmode="numeric" class="form-control" id="popupReappearMinutes" value="${config.popupReappearMinutes}" style="max-width:160px;"></label>
-                    <button class="btn btn-primary" id="savePopupSettingBtn" style="margin-top:8px;">حفظ</button>
+                    <button type="button" class="btn btn-secondary" id="toggleCheckinAdvancedBtn">متقدم ▾</button>
+                    <div id="checkinAdvancedBox" style="display:none;margin-top:10px;">
+                        <label>مدة الصمت بعد الإغلاق بـ× قبل إعادة الظهور (دقائق)<input type="text" inputmode="numeric" class="form-control" id="popupReappearMinutes" value="${config.popupReappearMinutes}" style="max-width:160px;"></label>
+                        <button class="btn btn-primary" id="savePopupSettingBtn" style="margin-top:8px;">حفظ</button>
+                    </div>
                 </div>
             `;
 
-            document.getElementById('saveDefaultCycleBtn').addEventListener('click', async () => {
-                const defaultCycle = config.defaultCycle.map((_, i) => this.readRewardFromRow(`dc-${i}`));
+            config.defaultCycle.forEach((_, i) => this.wireRewardEditor(`wk-${i}`, () => this.updateWeekCapNoteAndPreview()));
+            this.updateWeekCapNoteAndPreview();
+
+            document.getElementById('saveWeekBtn').addEventListener('click', async () => {
+                const defaultCycle = this.updateWeekCapNoteAndPreview();
                 try {
                     await this.api('PUT', '/checkin-config', { defaultCycle });
                     this.showToast('تم حفظ الجدول الافتراضي', 'success');
@@ -1375,30 +1469,10 @@ class AdminDashboard {
                 } catch (error) { this.showToast(error.message, 'error'); }
             });
 
-            document.getElementById('addCampaignBtn').addEventListener('click', () => this.showCampaignFormModal());
-            container.querySelectorAll('[data-edit-campaign]').forEach((btn) => btn.addEventListener('click', () => {
-                this.showCampaignFormModal(config.campaigns.find((c) => c._id === btn.dataset.editCampaign));
-            }));
-            container.querySelectorAll('[data-delete-campaign]').forEach((btn) => btn.addEventListener('click', () => {
-                this.confirmAction(`حذف حملة "${btn.dataset.name}" نهائياً؟`, async () => {
-                    const campaigns = config.campaigns.filter((c) => c._id !== btn.dataset.deleteCampaign);
-                    await this.api('PUT', '/checkin-config', { campaigns });
-                    this.showToast('تم الحذف', 'success'); this.loadCheckinConfig();
-                });
-            }));
-
-            document.getElementById('addSpecialDayBtn').addEventListener('click', () => this.showSpecialDayFormModal());
-            container.querySelectorAll('[data-edit-special]').forEach((btn) => btn.addEventListener('click', () => {
-                this.showSpecialDayFormModal(config.specialDays.find((d) => d._id === btn.dataset.editSpecial));
-            }));
-            container.querySelectorAll('[data-delete-special]').forEach((btn) => btn.addEventListener('click', () => {
-                this.confirmAction(`حذف اليوم الخاص "${btn.dataset.name}" نهائياً؟`, async () => {
-                    const specialDays = config.specialDays.filter((d) => d._id !== btn.dataset.deleteSpecial);
-                    await this.api('PUT', '/checkin-config', { specialDays });
-                    this.showToast('تم الحذف', 'success'); this.loadCheckinConfig();
-                });
-            }));
-
+            document.getElementById('toggleCheckinAdvancedBtn').addEventListener('click', () => {
+                const box = document.getElementById('checkinAdvancedBox');
+                box.style.display = box.style.display === 'none' ? 'block' : 'none';
+            });
             document.getElementById('savePopupSettingBtn').addEventListener('click', async () => {
                 const popupReappearMinutes = parseInt(document.getElementById('popupReappearMinutes').value) || 60;
                 try {
@@ -1406,96 +1480,174 @@ class AdminDashboard {
                     this.showToast('تم الحفظ', 'success');
                 } catch (error) { this.showToast(error.message, 'error'); }
             });
+
+            document.getElementById('addOccasionBtn').addEventListener('click', () => {
+                this._checkinOccasionEditing = 'new';
+                this.renderCheckinOccasionsList();
+            });
+            this.renderCheckinOccasionsList();
         } catch (error) {
             container.innerHTML = `<p class="text-muted">تعذّر التحميل: ${escapeHtml(error.message)}</p>`;
         }
     }
 
-    showCampaignFormModal(campaign = null) {
-        const isEdit = !!campaign;
-        const rewards = campaign?.rewards || Array(7).fill({ type: 'xp' });
-        const modal = this.openModal(`
-            <div class="modal-overlay active">
-                <div class="modal-content" style="max-width:560px;">
-                    <div class="modal-header"><h3>${isEdit ? 'تعديل حملة' : 'حملة جديدة'}</h3><button class="modal-close"><i class="fas fa-times"></i></button></div>
-                    <div class="modal-body">
-                        <div class="form">
-                            <label>اسم الحملة<input type="text" class="form-control" id="campName" value="${escapeHtml(campaign?.name || '')}"></label>
-                            <label>العنوان المعروض<input type="text" class="form-control" id="campTitle" value="${escapeHtml(campaign?.title || '')}"></label>
-                            <label>من<input type="date" class="form-control" id="campFrom" value="${campaign ? new Date(campaign.from).toISOString().slice(0, 10) : ''}"></label>
-                            <label>إلى<input type="date" class="form-control" id="campTo" value="${campaign ? new Date(campaign.to).toISOString().slice(0, 10) : ''}"></label>
-                            <label>اللون الأساسي<input type="color" class="form-control" id="campPrimary" value="${campaign?.themeColors?.primary || '#a855f7'}" style="height:38px;"></label>
-                            <label>اللون الثانوي<input type="color" class="form-control" id="campSecondary" value="${campaign?.themeColors?.secondary || '#fbbf24'}" style="height:38px;"></label>
-                        </div>
-                        <h4 style="margin:14px 0 8px;font-size:13px;color:#9ca3af;">هدايا الأيام السبعة</h4>
-                        ${rewards.map((r, i) => this.rewardEditorRowHTML(r, `camp-${i}`)).join('')}
-                    </div>
-                    <div class="modal-footer">
-                        <button class="btn btn-secondary" data-dismiss>إلغاء</button>
-                        <button class="btn btn-primary" id="saveCampaignBtn">${isEdit ? 'حفظ' : 'إضافة'}</button>
-                    </div>
+    occasionSummaryHTML(o) {
+        const fmt = (d) => new Date(d).toLocaleDateString('ar');
+        const rangeLabel = o.kind === 'single' ? fmt(o.from) : `${fmt(o.from)} — ${fmt(o.to)}`;
+        const kindBadge = o.kind === 'single' ? 'يوم واحد' : (this.CHECKIN_THEME_PRESETS[o.themeKey]?.label || 'عادي');
+        return `
+            <div class="form" style="display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #2a2f45;border-radius:8px;padding:10px;margin-bottom:6px;">
+                <div>
+                    <strong>${escapeHtml(o.name || '')}</strong>
+                    <div class="text-muted small">${rangeLabel} · ${escapeHtml(kindBadge)}</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                    <button class="btn-action btn-edit" data-edit-occasion="${o._id}"><i class="fas fa-edit"></i></button>
+                    <button class="btn-action btn-delete" data-delete-occasion="${o._id}" data-kind="${o.kind}" data-name="${escapeHtml(o.name || '')}"><i class="fas fa-trash"></i></button>
                 </div>
             </div>
-        `);
-        modal.querySelector('#saveCampaignBtn').addEventListener('click', async () => {
-            const payload = {
-                _id: campaign?._id,
-                name: modal.querySelector('#campName').value,
-                title: modal.querySelector('#campTitle').value,
-                from: modal.querySelector('#campFrom').value,
-                to: modal.querySelector('#campTo').value,
-                themeColors: { primary: modal.querySelector('#campPrimary').value, secondary: modal.querySelector('#campSecondary').value },
-                rewards: rewards.map((_, i) => this.readRewardFromRow(`camp-${i}`))
-            };
-            const campaigns = isEdit
-                ? this._checkinConfig.campaigns.map((c) => (c._id === campaign._id ? payload : c))
-                : [...this._checkinConfig.campaigns, payload];
+        `;
+    }
+
+    // ✅ طلب صريح — بند 3: from===to فتصير "يوم خاص" بهدية واحدة؛ from<to فحملة 7 بطاقات
+    // (مُعبَّأة مسبقاً من الأسبوع العادي عند الإنشاء) + ثيم من 3 قوالب جاهزة فقط
+    occasionFormHTML(existing) {
+        const isEdit = !!existing;
+        const defaultRewards = this._checkinConfig?.defaultCycle || Array(7).fill({ type: 'xp' });
+        const fromVal = existing ? new Date(existing.from).toISOString().slice(0, 10) : '';
+        const toVal = existing ? new Date(existing.to).toISOString().slice(0, 10) : '';
+        const isRange = existing ? existing.kind === 'range' : false;
+        const rewards = existing?.kind === 'range' ? existing.rewards : defaultRewards;
+        const singleReward = existing?.kind === 'single' ? existing.reward : { type: 'xp' };
+        return `
+            <div class="form" data-occasion-form style="border:1px solid #2a2f45;border-radius:8px;padding:10px;margin-bottom:10px;background:#0f1120;">
+                <label>اسم المناسبة<input type="text" class="form-control" data-of="name" value="${escapeHtml(existing?.name || '')}" placeholder="مثال: عيد الفطر"></label>
+                <label>من<input type="date" class="form-control" data-of="from" value="${fromVal}"></label>
+                <label>إلى<input type="date" class="form-control" data-of="to" value="${toVal}"></label>
+                <div data-of="themeWrap" style="display:${isRange ? 'block' : 'none'};">
+                    <label>الثيم
+                        <select class="form-control" data-of="theme">
+                            ${Object.entries(this.CHECKIN_THEME_PRESETS).map(([k, p]) => `<option value="${k}" ${(existing?.themeKey || 'normal') === k ? 'selected' : ''}>${p.label}</option>`).join('')}
+                        </select>
+                    </label>
+                </div>
+                <div data-of="singleWrap" style="display:${!isRange ? 'block' : 'none'};">
+                    <h4 style="margin:10px 0 6px;font-size:13px;color:#9ca3af;">الهدية</h4>
+                    ${this.rewardEditorHTML(singleReward, 'of-single')}
+                </div>
+                <div data-of="rangeWrap" style="display:${isRange ? 'block' : 'none'};">
+                    <h4 style="margin:10px 0 6px;font-size:13px;color:#9ca3af;">هدايا الأيام السبعة</h4>
+                    <div data-of="rangeRewards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;">
+                        ${rewards.map((r, i) => this.rewardEditorHTML(r, `of-range-${i}`)).join('')}
+                    </div>
+                    <p data-occasion-cap-note class="text-muted small" style="margin-top:6px;"></p>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:10px;">
+                    <button type="button" class="btn btn-primary" data-of-save>${isEdit ? 'حفظ' : 'إضافة'}</button>
+                    <button type="button" class="btn btn-secondary" data-of-cancel>إلغاء</button>
+                </div>
+            </div>
+        `;
+    }
+
+    wireOccasionForm(root, existing) {
+        const isRangeNow = () => {
+            const from = root.querySelector('[data-of="from"]').value;
+            const to = root.querySelector('[data-of="to"]').value;
+            return !!(from && to && from !== to);
+        };
+        const rangeRewardIds = () => [0, 1, 2, 3, 4, 5, 6].map((i) => `of-range-${i}`);
+        const updateRangeCapNote = () => {
+            const rewards = rangeRewardIds().map((id) => this.readRewardEditor(id));
+            const total = rewards.reduce((s, r) => s + (r.type === 'coins' ? (r.coinsAmount || 0) : 0), 0);
+            const note = root.querySelector('[data-occasion-cap-note]');
+            if (note) {
+                note.textContent = `إجمالي كوينز المناسبة: ${total} / 1000`;
+                note.style.color = total > 1000 ? '#f87171' : '#9ca3af';
+            }
+            const theme = this.CHECKIN_THEME_PRESETS[root.querySelector('[data-of="theme"]').value];
+            this.updateCheckinPreview(rewards, theme);
+        };
+        const updateSinglePreview = () => {
+            const reward = this.readRewardEditor('of-single');
+            this.updateCheckinPreview(Array(7).fill(reward), null);
+        };
+        const refreshKindUI = () => {
+            const range = isRangeNow();
+            root.querySelector('[data-of="themeWrap"]').style.display = range ? 'block' : 'none';
+            root.querySelector('[data-of="singleWrap"]').style.display = range ? 'none' : 'block';
+            root.querySelector('[data-of="rangeWrap"]').style.display = range ? 'block' : 'none';
+            if (range) updateRangeCapNote(); else updateSinglePreview();
+        };
+
+        root.querySelector('[data-of="from"]').addEventListener('input', refreshKindUI);
+        root.querySelector('[data-of="to"]').addEventListener('input', refreshKindUI);
+        root.querySelector('[data-of="theme"]').addEventListener('change', updateRangeCapNote);
+        this.wireRewardEditor('of-single', updateSinglePreview);
+        rangeRewardIds().forEach((id) => this.wireRewardEditor(id, updateRangeCapNote));
+        refreshKindUI();
+
+        root.querySelector('[data-of-cancel]').addEventListener('click', () => {
+            this._checkinOccasionEditing = null;
+            this.renderCheckinOccasionsList();
+        });
+        root.querySelector('[data-of-save]').addEventListener('click', async () => {
+            const name = root.querySelector('[data-of="name"]').value.trim();
+            const from = root.querySelector('[data-of="from"]').value;
+            const to = root.querySelector('[data-of="to"]').value;
+            if (!name || !from || !to) { this.showToast('يلزم اسم وتاريخان', 'error'); return; }
+            const range = isRangeNow();
+            const cfg = this._checkinConfig;
+            let campaigns = cfg.campaigns;
+            let specialDays = cfg.specialDays;
+            if (existing?.kind === 'range') campaigns = campaigns.filter((c) => c._id !== existing._id);
+            if (existing?.kind === 'single') specialDays = specialDays.filter((d) => d._id !== existing._id);
+            if (range) {
+                const theme = this.CHECKIN_THEME_PRESETS[root.querySelector('[data-of="theme"]').value];
+                const rewards = rangeRewardIds().map((id) => this.readRewardEditor(id));
+                const payloadItem = { _id: existing?.kind === 'range' ? existing._id : undefined, name, title: name, from, to, themeColors: { primary: theme.primary, secondary: theme.secondary }, rewards };
+                campaigns = [...campaigns, payloadItem];
+            } else {
+                const reward = this.readRewardEditor('of-single');
+                const payloadItem = { _id: existing?.kind === 'single' ? existing._id : undefined, date: from, label: name, reward };
+                specialDays = [...specialDays, payloadItem];
+            }
             try {
-                await this.api('PUT', '/checkin-config', { campaigns });
+                await this.api('PUT', '/checkin-config', { campaigns, specialDays });
                 this.showToast('تم الحفظ', 'success');
-                modal.remove();
+                this._checkinOccasionEditing = null;
                 this.loadCheckinConfig();
             } catch (error) { this.showToast(error.message, 'error'); }
         });
     }
 
-    showSpecialDayFormModal(specialDay = null) {
-        const isEdit = !!specialDay;
-        const modal = this.openModal(`
-            <div class="modal-overlay active">
-                <div class="modal-content" style="max-width:480px;">
-                    <div class="modal-header"><h3>${isEdit ? 'تعديل يوم خاص' : 'يوم خاص جديد'}</h3><button class="modal-close"><i class="fas fa-times"></i></button></div>
-                    <div class="modal-body">
-                        <div class="form">
-                            <label>التاريخ<input type="date" class="form-control" id="sdDate" value="${specialDay ? new Date(specialDay.date).toISOString().slice(0, 10) : ''}"></label>
-                            <label>التسمية<input type="text" class="form-control" id="sdLabel" value="${escapeHtml(specialDay?.label || '')}" placeholder="مثال: العيد"></label>
-                        </div>
-                        ${this.rewardEditorRowHTML(specialDay?.reward, 'sd-reward')}
-                    </div>
-                    <div class="modal-footer">
-                        <button class="btn btn-secondary" data-dismiss>إلغاء</button>
-                        <button class="btn btn-primary" id="saveSpecialDayBtn">${isEdit ? 'حفظ' : 'إضافة'}</button>
-                    </div>
-                </div>
-            </div>
-        `);
-        modal.querySelector('#saveSpecialDayBtn').addEventListener('click', async () => {
-            const payload = {
-                _id: specialDay?._id,
-                date: modal.querySelector('#sdDate').value,
-                label: modal.querySelector('#sdLabel').value,
-                reward: this.readRewardFromRow('sd-reward')
-            };
-            const specialDays = isEdit
-                ? this._checkinConfig.specialDays.map((d) => (d._id === specialDay._id ? payload : d))
-                : [...this._checkinConfig.specialDays, payload];
-            try {
-                await this.api('PUT', '/checkin-config', { specialDays });
-                this.showToast('تم الحفظ', 'success');
-                modal.remove();
+    renderCheckinOccasionsList() {
+        const container = document.getElementById('checkinOccasionsList');
+        if (!container) return;
+        const occasions = this.buildCheckinOccasions(this._checkinConfig);
+        const editingNew = this._checkinOccasionEditing === 'new';
+        const editingExisting = occasions.find((o) => o._id === this._checkinOccasionEditing);
+        container.innerHTML = `
+            ${editingNew ? this.occasionFormHTML(null) : ''}
+            ${occasions.map((o) => (editingExisting && editingExisting._id === o._id) ? this.occasionFormHTML(o) : this.occasionSummaryHTML(o)).join('') || (editingNew ? '' : '<p class="text-muted">لا توجد مناسبات بعد</p>')}
+        `;
+        const formRoot = container.querySelector('[data-occasion-form]');
+        if (formRoot) this.wireOccasionForm(formRoot, editingExisting || null);
+        container.querySelectorAll('[data-edit-occasion]').forEach((btn) => btn.addEventListener('click', () => {
+            this._checkinOccasionEditing = btn.dataset.editOccasion;
+            this.renderCheckinOccasionsList();
+        }));
+        container.querySelectorAll('[data-delete-occasion]').forEach((btn) => btn.addEventListener('click', () => {
+            this.confirmAction(`حذف مناسبة "${btn.dataset.name}" نهائياً؟`, async () => {
+                const cfg = this._checkinConfig;
+                const payload = btn.dataset.kind === 'range'
+                    ? { campaigns: cfg.campaigns.filter((c) => c._id !== btn.dataset.deleteOccasion) }
+                    : { specialDays: cfg.specialDays.filter((d) => d._id !== btn.dataset.deleteOccasion) };
+                await this.api('PUT', '/checkin-config', payload);
+                this.showToast('تم الحذف', 'success');
                 this.loadCheckinConfig();
-            } catch (error) { this.showToast(error.message, 'error'); }
-        });
+            });
+        }));
     }
 
     showCosmeticFormModal(item = null) {
