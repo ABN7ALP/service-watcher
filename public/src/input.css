@@ -8146,4 +8146,10 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 }
 .daily-checkin-claim-btn:disabled { opacity: .6; cursor: default; }
 
+/* ✅ feat/announcement-popups — مراجعة PR #175 (جولة 3): كل أنماط بطاقة نافذة الإعلان انتقلت
+   لـpublic/js/announcementPopupRender.js (inline، عناصر DOM حقيقية) — نفس نمط
+   bubble-frame-render.js — كي تتطابق المعاينة المباشرة بلوحة التحكم (لا تُحمِّل dist/style.css
+   إطلاقاً) مع الواجهة الحقيقية بكسل واحد. لا قواعد CSS هنا إطلاقاً عمداً؛ أصناف
+   .announcement-popup-* بالـDOM معرّفات/محدِّدات اختبار فقط */
+
 

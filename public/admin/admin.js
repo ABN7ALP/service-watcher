@@ -180,6 +180,7 @@ class AdminDashboard {
         document.getElementById('transactionsTypeFilter')?.addEventListener('change', () => this.loadTransactions(1));
         document.getElementById('addGiftBtn')?.addEventListener('click', () => this.showGiftFormModal());
         document.getElementById('addCosmeticBtn')?.addEventListener('click', () => this.showCosmeticFormModal());
+        document.getElementById('addAnnouncementPopupBtn')?.addEventListener('click', () => this.showAnnouncementPopupFormModal());
         document.getElementById('addFrameBtn')?.addEventListener('click', () => this.showFrameStudioModal());
         document.getElementById('addMusicTrackBtn')?.addEventListener('click', () => this.showMusicTrackFormModal());
         document.getElementById('suggestionsStatusFilter')?.addEventListener('change', () => this.loadSuggestions());
@@ -243,6 +244,7 @@ class AdminDashboard {
             gifts: () => this.loadGifts(),
             cosmetics: () => this.loadCosmetics(),
             checkin: () => this.loadCheckinConfig(),
+            announcements: () => this.loadAnnouncementPopups(),
             frames: () => this.loadFrames(),
             customgifts: () => this.loadCustomGifts(),
             music: () => this.loadMusicTracks(1),
@@ -1765,6 +1767,215 @@ class AdminDashboard {
                 this.showToast('تم الحفظ بنجاح', 'success');
                 modal.remove();
                 this.loadCosmetics();
+            } catch (error) { this.showToast(error.message, 'error'); }
+        });
+    }
+
+    // =====================================================
+    // ✅ feat/announcement-popups: نوافذ الإعلانات المنبثقة — قائمة + نموذج إنشاء/تعديل (صورة
+    // اختيارية بالتعديل، إلزامية بالإنشاء — نفس ازدواجية apiUpload/api بـshowCosmeticFormModal)
+    // =====================================================
+    async loadAnnouncementPopups() {
+        try {
+            const data = await this.api('GET', '/announcement-popups');
+            const c = document.getElementById('announcementPopupsContainer');
+            if (!data.popups || !data.popups.length) { c.innerHTML = '<div class="empty-state"><i class="fas fa-bullhorn fa-2x"></i><p>لا توجد نوافذ إعلانات بعد</p></div>'; return; }
+
+            const audienceLabel = { all: 'الجميع', new_accounts: 'حسابات جديدة (<7 أيام)', female: 'إناث', male: 'ذكور' };
+            const frequencyLabel = { once_per_user: 'مرة واحدة لكل مستخدم', once_per_day: 'مرة واحدة باليوم' };
+            const actionLabel = { none: 'بلا إجراء', room: 'فتح غرفة', profile: 'فتح ملف شخصي', shop: 'المتجر', recharge: 'الشحن', fanclub: 'نادي المعجبين' };
+            // 🛡️ طلب صريح (مراجعة PR #175 — بند 4): لا أيقونة صورة مكسورة إطلاقاً — أيقونة
+            // احتياطية ثابتة تحت الصورة دوماً؛ <img> فوقها فقط لو هناك imageUrl أصلاً. لا سمة
+            // onerror= مضمَّنة (تحظرها CSP script-src-attr 'none' بلوحة التحكم أيضاً، تماماً
+            // كما CSP الصفحة الرئيسية — avatarHTML أعلاه بهذا الملف يحمل نفس العلة فعلياً؛ خارج
+            // نطاق هذي المراجعة) — مستمع 'error' يُضاف برمجياً بعد الإدراج بالـDOM بدل ذلك
+            const thumbHTML = (url) => `
+                <div class="ap-thumb" style="width:56px;height:56px;border-radius:10px;flex-shrink:0;position:relative;overflow:hidden;background:#241a3d;display:flex;align-items:center;justify-content:center;">
+                    <i class="fas fa-image" style="color:#6b5a94;"></i>
+                    ${url ? `<img src="${escapeHtml(url)}" class="ap-thumb-img" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" loading="lazy">` : ''}
+                </div>
+            `;
+            c.innerHTML = data.popups.map((p) => `
+                <div class="stat-card ${p.enabled ? 'success' : 'danger'}" style="flex-direction:column;align-items:flex-start;">
+                    <div style="display:flex;gap:10px;width:100%;">
+                        ${thumbHTML(p.imageUrl)}
+                        <div style="min-width:0;">
+                            <div style="font-weight:800;">${escapeHtml(p.title) || '(بلا عنوان)'}</div>
+                            <div class="text-muted small">${audienceLabel[p.audience] || p.audience} — ${frequencyLabel[p.frequency] || p.frequency} — أولوية ${p.priority}</div>
+                            <div class="text-muted small">${actionLabel[p.action?.type] || 'none'} · ${new Date(p.from).toLocaleDateString('ar')} → ${new Date(p.to).toLocaleDateString('ar')}</div>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:6px;margin-top:12px;">
+                        <button class="btn-action btn-edit" data-edit="${p._id}"><i class="fas fa-edit"></i></button>
+                        <button class="btn-action btn-delete" data-delete="${p._id}" data-title="${escapeHtml(p.title) || 'بلا عنوان'}"><i class="fas fa-trash"></i></button>
+                    </div>
+                </div>
+            `).join('');
+
+            c.querySelectorAll('.ap-thumb-img').forEach((img) => img.addEventListener('error', () => img.remove(), { once: true }));
+            c.querySelectorAll('[data-edit]').forEach((btn) => btn.addEventListener('click', () => {
+                this.showAnnouncementPopupFormModal(data.popups.find((p) => p._id === btn.dataset.edit));
+            }));
+            c.querySelectorAll('[data-delete]').forEach((btn) => btn.addEventListener('click', () =>
+                this.confirmAction(`حذف نافذة "${btn.dataset.title}" نهائياً؟`, async () => {
+                    await this.api('DELETE', `/announcement-popups/${btn.dataset.delete}`);
+                    this.showToast('تم الحذف', 'success'); this.loadAnnouncementPopups();
+                })
+            ));
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+
+    // ✅ datetime-local محلي (لا UTC) — قيمة الحقل input[type=datetime-local] ليست ISO صالحة
+    // مباشرة (لا "Z")، يُرسَل كما هو للخادم الذي يبنيه بـ`new Date(...)` (يُفسَّر بتوقيت الخادم
+    // محلياً؛ نفس القيود المقبولة بحملات الدخول اليومي أعلاه التي تستخدم granularity يومية فقط)
+    toDatetimeLocalValue(date) {
+        if (!date) return '';
+        const d = new Date(date);
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    showAnnouncementPopupFormModal(popup = null) {
+        const isEdit = !!popup;
+        const action = popup?.action || { type: 'none', targetId: '' };
+        const modal = this.openModal(`
+            <div class="modal-overlay active">
+                <div class="modal-content" style="max-width:520px;">
+                    <div class="modal-header"><h3>${isEdit ? 'تعديل نافذة إعلان' : 'نافذة إعلان جديدة'}</h3><button class="modal-close"><i class="fas fa-times"></i></button></div>
+                    <div class="modal-body">
+                        <div class="form-group"><label>الصورة (اختياري — بلا صورة تُعرض بطاقة نصية مدمجة)</label>
+                            ${isEdit && popup.imageUrl ? `<img src="${escapeHtml(popup.imageUrl)}" style="width:72px;height:72px;border-radius:10px;object-fit:cover;display:block;margin-bottom:6px;">` : ''}
+                            <input type="file" class="form-control" id="apImage" accept="image/jpeg,image/png,image/gif,image/webp">
+                        </div>
+                        <div class="form-group"><label>العنوان (اختياري)</label><input type="text" class="form-control" id="apTitle" maxlength="80" value="${escapeHtml(popup?.title || '')}"></div>
+                        <div class="form-group"><label>النص (اختياري)</label><textarea class="form-control" id="apText" maxlength="300">${escapeHtml(popup?.text || '')}</textarea></div>
+                        <div class="form-group"><label>الإجراء عند النقر</label>
+                            <select class="form-control" id="apActionType">
+                                <option value="none" ${action.type === 'none' ? 'selected' : ''}>بلا إجراء</option>
+                                <option value="room" ${action.type === 'room' ? 'selected' : ''}>فتح غرفة</option>
+                                <option value="profile" ${action.type === 'profile' ? 'selected' : ''}>فتح ملف شخصي</option>
+                                <option value="shop" ${action.type === 'shop' ? 'selected' : ''}>المتجر</option>
+                                <option value="recharge" ${action.type === 'recharge' ? 'selected' : ''}>الشحن</option>
+                                <option value="fanclub" ${action.type === 'fanclub' ? 'selected' : ''}>نادي المعجبين</option>
+                            </select>
+                        </div>
+                        <div class="form-group" id="apTargetGroup" style="${['room', 'profile'].includes(action.type) ? '' : 'display:none;'}">
+                            <label>معرّف الهدف (معرّف الغرفة، أو معرّف/رقم الملف الشخصي)</label>
+                            <input type="text" class="form-control" id="apTargetId" value="${escapeHtml(action.targetId || '')}">
+                        </div>
+                        <div class="form-group" id="apButtonLabelGroup" style="${action.type === 'none' ? 'display:none;' : ''}">
+                            <label>نص زر الإجراء</label>
+                            <input type="text" class="form-control" id="apButtonLabel" maxlength="30" value="${escapeHtml(popup?.buttonLabel || 'اذهب')}">
+                        </div>
+                        <div class="form-group"><label>الجمهور</label>
+                            <select class="form-control" id="apAudience">
+                                <option value="all" ${(!popup || popup.audience === 'all') ? 'selected' : ''}>الجميع</option>
+                                <option value="new_accounts" ${popup?.audience === 'new_accounts' ? 'selected' : ''}>حسابات جديدة (أقل من 7 أيام)</option>
+                                <option value="female" ${popup?.audience === 'female' ? 'selected' : ''}>إناث</option>
+                                <option value="male" ${popup?.audience === 'male' ? 'selected' : ''}>ذكور</option>
+                            </select>
+                        </div>
+                        <div style="display:flex;gap:8px;">
+                            <div class="form-group" style="flex:1;"><label>من</label><input type="datetime-local" class="form-control" id="apFrom" value="${this.toDatetimeLocalValue(popup?.from) || this.toDatetimeLocalValue(new Date())}"></div>
+                            <div class="form-group" style="flex:1;"><label>إلى</label><input type="datetime-local" class="form-control" id="apTo" value="${this.toDatetimeLocalValue(popup?.to)}"></div>
+                        </div>
+                        <div class="form-group"><label>تكرار الظهور</label>
+                            <select class="form-control" id="apFrequency">
+                                <option value="once_per_day" ${(!popup || popup.frequency === 'once_per_day') ? 'selected' : ''}>مرة واحدة باليوم</option>
+                                <option value="once_per_user" ${popup?.frequency === 'once_per_user' ? 'selected' : ''}>مرة واحدة لكل مستخدم (للأبد)</option>
+                            </select>
+                        </div>
+                        <div style="display:flex;gap:8px;">
+                            <div class="form-group" style="flex:1;"><label>الأولوية (0-1000)</label><input type="text" inputmode="numeric" class="form-control" id="apPriority" value="${popup?.priority ?? 0}"></div>
+                            <div class="form-group" style="flex:1;align-self:flex-end;"><label><input type="checkbox" id="apEnabled" ${popup?.enabled !== false ? 'checked' : ''}> مفعَّلة</label></div>
+                        </div>
+                        <div class="form-group">
+                            <label>معاينة مباشرة (كما يراها المستخدم)</label>
+                            <div style="background:#0f0820;border-radius:12px;padding:20px;display:flex;justify-content:center;">
+                                <div id="apPreviewCard"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-secondary" data-dismiss>إلغاء</button>
+                        <button class="btn btn-primary" id="saveAnnouncementPopupBtn">${isEdit ? 'حفظ التعديلات' : 'إضافة'}</button>
+                    </div>
+                </div>
+            </div>
+        `);
+
+        const actionTypeSelect = modal.querySelector('#apActionType');
+        const targetGroup = modal.querySelector('#apTargetGroup');
+        const buttonLabelGroup = modal.querySelector('#apButtonLabelGroup');
+        actionTypeSelect.addEventListener('change', () => {
+            targetGroup.style.display = ['room', 'profile'].includes(actionTypeSelect.value) ? '' : 'none';
+            buttonLabelGroup.style.display = actionTypeSelect.value === 'none' ? 'none' : '';
+            updatePreview();
+        });
+
+        // 🛡️ طلب صريح (مراجعة PR #175 — بند 3): المعاينة تستخدم بالضبط نفس دالة البناء التي
+        // يستخدمها showAnnouncementPopupModal بالعميل الحقيقي (راجع announcementPopupRender.js) —
+        // لا نسخة ثانية من الشكل/الأنماط، فتطابق الحقيقة بكسل واحد رغم أن لوحة التحكم لا تُحمِّل
+        // dist/style.css إطلاقاً (الأنماط كلها inline بالدالة المشتركة)
+        let imageFile = null;
+        let previewImageUrl = popup?.imageUrl || '';
+        const updatePreview = () => {
+            const slot = modal.querySelector('#apPreviewCard');
+            const previewPopup = {
+                imageUrl: previewImageUrl,
+                title: modal.querySelector('#apTitle').value,
+                text: modal.querySelector('#apText').value,
+                buttonLabel: modal.querySelector('#apButtonLabel').value || 'اذهب',
+                action: { type: actionTypeSelect.value }
+            };
+            const card = window.AnnouncementPopupRender.buildCard(previewPopup, { closable: false });
+            slot.replaceChildren(card);
+        };
+        ['apTitle', 'apText', 'apButtonLabel'].forEach((id) => modal.querySelector(`#${id}`).addEventListener('input', updatePreview));
+        modal.querySelector('#apImage').addEventListener('change', (e) => {
+            imageFile = e.target.files[0] || null;
+            if (previewImageUrl && previewImageUrl.startsWith('blob:')) URL.revokeObjectURL(previewImageUrl);
+            previewImageUrl = imageFile ? URL.createObjectURL(imageFile) : (popup?.imageUrl || '');
+            updatePreview();
+        });
+        updatePreview();
+
+        modal.querySelector('#saveAnnouncementPopupBtn').addEventListener('click', async () => {
+            const from = modal.querySelector('#apFrom').value;
+            const to = modal.querySelector('#apTo').value;
+            if (!from || !to) { this.showToast('تاريخا البداية والنهاية مطلوبان', 'error'); return; }
+            const actionType = actionTypeSelect.value;
+            const targetId = modal.querySelector('#apTargetId').value.trim();
+            if (['room', 'profile'].includes(actionType) && !targetId) {
+                this.showToast('معرّف الهدف مطلوب لهذا النوع من الإجراءات', 'error'); return;
+            }
+            const basePayload = {
+                title: modal.querySelector('#apTitle').value,
+                text: modal.querySelector('#apText').value,
+                buttonLabel: modal.querySelector('#apButtonLabel').value,
+                audience: modal.querySelector('#apAudience').value,
+                from, to,
+                frequency: modal.querySelector('#apFrequency').value,
+                priority: parseInt(modal.querySelector('#apPriority').value, 10) || 0,
+                enabled: modal.querySelector('#apEnabled').checked
+            };
+
+            try {
+                if (imageFile) {
+                    const formData = new FormData();
+                    formData.append('image', imageFile);
+                    formData.append('action', JSON.stringify({ type: actionType, targetId: ['room', 'profile'].includes(actionType) ? targetId : '' }));
+                    Object.entries(basePayload).forEach(([k, v]) => formData.append(k, typeof v === 'boolean' ? String(v) : v));
+                    if (isEdit) await this.apiUpload('PUT', `/announcement-popups/${popup._id}`, formData);
+                    else await this.apiUpload('POST', '/announcement-popups', formData);
+                } else {
+                    const payload = { ...basePayload, action: { type: actionType, targetId: ['room', 'profile'].includes(actionType) ? targetId : '' } };
+                    if (isEdit) await this.api('PUT', `/announcement-popups/${popup._id}`, payload);
+                    else await this.api('POST', '/announcement-popups', payload);
+                }
+                this.showToast('تم الحفظ بنجاح', 'success');
+                modal.remove();
+                this.loadAnnouncementPopups();
             } catch (error) { this.showToast(error.message, 'error'); }
         });
     }

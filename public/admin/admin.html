@@ -32,6 +32,7 @@
                 <li class="menu-item" data-page="gifts"><i class="fas fa-gifts"></i><span>إدارة الهدايا</span></li>
                 <li class="menu-item" data-page="cosmetics"><i class="fas fa-comment-dots"></i><span>الفقاعات وإعلانات الدخول</span></li>
                 <li class="menu-item" data-page="checkin"><i class="fas fa-calendar-check"></i><span>هدايا الدخول اليومي</span></li>
+                <li class="menu-item" data-page="announcements"><i class="fas fa-bullhorn"></i><span>نوافذ الإعلانات</span></li>
                 <li class="menu-item" data-page="frames"><i class="fas fa-crown"></i><span>استوديو الإطارات</span></li>
                 <li class="menu-item" data-page="customgifts"><i class="fas fa-palette"></i><span>الهدايا المخصصة</span></li>
                 <li class="menu-item" data-page="music"><i class="fas fa-music"></i><span>مكتبة الموسيقى</span></li>
@@ -215,6 +216,15 @@
                     <h1><i class="fas fa-calendar-check"></i> هدايا الدخول اليومي</h1>
                 </div>
                 <div id="checkinConfigContainer"></div>
+            </div>
+
+            <!-- ✅ feat/announcement-popups: نوافذ الإعلانات المنبثقة (لوحة الإدارة) -->
+            <div id="announcements-page" class="page">
+                <div class="page-header">
+                    <h1><i class="fas fa-bullhorn"></i> نوافذ الإعلانات</h1>
+                    <button class="btn btn-primary" id="addAnnouncementPopupBtn"><i class="fas fa-plus"></i> نافذة جديدة</button>
+                </div>
+                <div id="announcementPopupsContainer" class="stats-grid"></div>
             </div>
 
             <!-- Frame Studio -->
@@ -432,6 +442,10 @@
          app.js (راجع bubble-frame-render.js) — قائمة الفقاعات هنا تعرض الإطار الفعلي الآن بدل
          صنف CSS فقط، بلا أي نسخة ثانية من منطق الرسم -->
     <script src="/js/bubble-frame-render.js"></script>
+    <!-- ✅ مراجعة PR #175 (جولة 3): نفس دالة بناء بطاقة نافذة الإعلان التي يستخدمها app.js —
+         المعاينة المباشرة هنا تُطابق الحقيقة بكسل واحد (أنماط inline، لا اعتماد على dist/style.css
+         غير المحمَّل أصلاً بهذي الصفحة) -->
+    <script src="/js/announcementPopupRender.js"></script>
     <script src="admin.js"></script>
 </body>
 </html>
