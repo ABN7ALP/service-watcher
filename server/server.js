@@ -94,6 +94,7 @@ app.use('/api/pk-league', require('./routes/pkLeagueRoutes')); // ✅ دوري P
 app.use('/api/coin-purchase', require('./routes/coinPurchaseRoutes')); // ✅ تحويل داخلي رصيد↔كوينز فقط (الشحن الخارجي انتقل لـ/api/wallet)
 app.use('/api/wallet', require('./routes/walletRoutes')); // ✅ شحن الكوينزات عبر شام كاش بالعروض (feat/wallet-recharge-v1)
 app.use('/api/cosmetics', require('./routes/cosmeticRoutes')); // ✅ فقاعات الدردشة/إعلانات الدخول (يحل محل bubble-skins)
+app.use('/api/checkin', require('./routes/checkinRoutes')); // ✅ هدايا الدخول اليومي (feat/daily-checkin)
 app.use('/api/gift-redemption', require('./routes/giftRedemptionRoutes'));
 app.use('/api/deposits', require('./routes/depositRoutes')); // ✅ نظام شحن الرصيد الدولاري (منفصل عن الكوينز)
 app.use('/api/reports', require('./routes/reportRoutes')); // ✅ نظام البلاغات
