@@ -56,7 +56,11 @@ const adminLogSchema = new mongoose.Schema({
       'activate_agent',
       'set_agent_tier_override',
       'agent_inventory_topup',
-      'resolve_agent_report'
+      'resolve_agent_report',
+      // ✅ feat/announcement-popups: نوافذ الإعلانات المنبثقة (لوحة الإدارة — إنشاء/تحديث/حذف)
+      'create_announcement_popup',
+      'update_announcement_popup',
+      'delete_announcement_popup'
     ]
   },
   targetUser: {
@@ -65,7 +69,7 @@ const adminLogSchema = new mongoose.Schema({
   },
   targetEntity: {
     type: String,
-    enum: ['user', 'transaction', 'withdrawal', 'gift', 'frame', 'system', 'battle', null],
+    enum: ['user', 'transaction', 'withdrawal', 'gift', 'frame', 'system', 'battle', 'announcement_popup', null],
     default: null
   },
   entityId: mongoose.Schema.Types.ObjectId,
@@ -194,7 +198,10 @@ adminLogSchema.methods.getActionName = function() {
     'manual_transaction': 'معاملة يدوية',
     'ip_ban': 'حظر IP',
     'mass_notification': 'إشعار جماعي',
-    'transfer_beans_to_withdrawable': 'تحويل ألماس إلى قابل للسحب'
+    'transfer_beans_to_withdrawable': 'تحويل ألماس إلى قابل للسحب',
+    'create_announcement_popup': 'إنشاء نافذة إعلان',
+    'update_announcement_popup': 'تحديث نافذة إعلان',
+    'delete_announcement_popup': 'حذف نافذة إعلان'
   };
   
   return actionNames[this.action] || this.action;

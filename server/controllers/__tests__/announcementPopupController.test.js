@@ -1,0 +1,301 @@
+// ملف: announcementPopupController.test.js
+// 🛡️ feat/announcement-popups: نفس نمط dailyCheckinController.test.js — jest.spyOn() على
+// static methods حقيقية لموديلات Mongoose (لا mongodb-memory-server). منطق الأهلية الخالص
+// (announcementPopupEligibility.js) يُختبَر مباشرة بلا أي محاكاة قاعدة بيانات؛ الكونترولر
+// (getEligiblePopup/validateActionTarget) يُختبَر بمحاكاة الاستعلامات؛ "أدمن فقط" عبر HTTP حقيقي
+// مع routes/admin.js الحقيقي (نفس توكن غير-أدمن يُرفَض بـadminAuth قبل الوصول للكونترولر)
+const express = require('express');
+const http = require('http');
+const jwt = require('jsonwebtoken');
+
+const AnnouncementPopup = require('../../models/AnnouncementPopup');
+const AnnouncementPopupSeen = require('../../models/AnnouncementPopupSeen');
+const User = require('../../models/User');
+const VoiceRoom = require('../../models/VoiceRoom');
+const announcementPopupController = require('../announcementPopupController');
+const {
+    isAudienceEligible, isDateEligible, isFrequencyEligible, pickEligiblePopup
+} = require('../../utils/announcementPopupEligibility');
+
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-announcement-popups';
+
+function makePopup(overrides = {}) {
+    return {
+        _id: 'p1', enabled: true, audience: 'all', frequency: 'once_per_day', priority: 0,
+        from: new Date('2026-01-01'), to: new Date('2026-12-31'), createdAt: new Date('2026-01-01'),
+        ...overrides
+    };
+}
+
+function makeRes() {
+    const res = {};
+    res.status = jest.fn().mockReturnValue(res);
+    res.json = jest.fn().mockReturnValue(res);
+    return res;
+}
+
+// =====================================================
+// ✅ منطق الأهلية الخالص — جمهور/تاريخ/تكرار
+// =====================================================
+describe('isAudienceEligible', () => {
+    const now = new Date('2026-06-15T00:00:00Z');
+    test('all: يطابق أي مستخدم', () => {
+        expect(isAudienceEligible(makePopup({ audience: 'all' }), { gender: 'male' }, now)).toBe(true);
+        expect(isAudienceEligible(makePopup({ audience: 'all' }), { gender: 'female' }, now)).toBe(true);
+    });
+    test('female/male: يطابق الجنس حرفياً فقط', () => {
+        expect(isAudienceEligible(makePopup({ audience: 'female' }), { gender: 'female' }, now)).toBe(true);
+        expect(isAudienceEligible(makePopup({ audience: 'female' }), { gender: 'male' }, now)).toBe(false);
+        expect(isAudienceEligible(makePopup({ audience: 'male' }), { gender: 'male' }, now)).toBe(true);
+        expect(isAudienceEligible(makePopup({ audience: 'male' }), { gender: 'female' }, now)).toBe(false);
+    });
+    test('new_accounts: مؤهَّل فقط لحساب أُنشئ قبل أقل من 7 أيام فعلية من الآن', () => {
+        const sixDaysAgo = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+        const eightDaysAgo = new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000);
+        expect(isAudienceEligible(makePopup({ audience: 'new_accounts' }), { createdAt: sixDaysAgo }, now)).toBe(true);
+        expect(isAudienceEligible(makePopup({ audience: 'new_accounts' }), { createdAt: eightDaysAgo }, now)).toBe(false);
+    });
+    test('new_accounts: حساب عمره بالضبط 7 أيام (الحد) غير مؤهَّل (< 7 أيام حرفياً، لا ≤)', () => {
+        const exactlySevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        expect(isAudienceEligible(makePopup({ audience: 'new_accounts' }), { createdAt: exactlySevenDaysAgo }, now)).toBe(false);
+    });
+});
+
+describe('isDateEligible', () => {
+    test('ضمن المدى (from <= now <= to) شامل للطرفين', () => {
+        const popup = makePopup({ from: new Date('2026-01-01'), to: new Date('2026-01-31T23:59:59Z') });
+        expect(isDateEligible(popup, new Date('2026-01-01T00:00:00Z'))).toBe(true);
+        expect(isDateEligible(popup, new Date('2026-01-31T23:59:59Z'))).toBe(true);
+        expect(isDateEligible(popup, new Date('2026-02-01'))).toBe(false);
+        expect(isDateEligible(popup, new Date('2025-12-31'))).toBe(false);
+    });
+});
+
+describe('isFrequencyEligible', () => {
+    const now = new Date('2026-06-15T12:00:00Z');
+    test('لم تُشاهَد إطلاقاً من قبل: مؤهَّلة دوماً بصرف النظر عن نوع التكرار', () => {
+        expect(isFrequencyEligible(makePopup({ frequency: 'once_per_user' }), null, now)).toBe(true);
+        expect(isFrequencyEligible(makePopup({ frequency: 'once_per_day' }), null, now)).toBe(true);
+    });
+    test('once_per_user: أي مشاهدة سابقة (أياً كان تاريخها) تُسقِط الأهلية للأبد', () => {
+        const longAgo = new Date('2020-01-01');
+        expect(isFrequencyEligible(makePopup({ frequency: 'once_per_user' }), { lastSeenAt: longAgo }, now)).toBe(false);
+    });
+    test('once_per_day: مشاهدة بنفس يوم دمشق التقويمي الحالي تُسقِط الأهلية', () => {
+        const seenEarlierToday = new Date('2026-06-15T05:00:00Z'); // نفس يوم دمشق (UTC+3) لـnow أعلاه
+        expect(isFrequencyEligible(makePopup({ frequency: 'once_per_day' }), { lastSeenAt: seenEarlierToday }, now)).toBe(false);
+    });
+    test('once_per_day: مشاهدة بيوم دمشق سابق تُعيد الأهلية من جديد', () => {
+        const seenYesterday = new Date('2026-06-14T05:00:00Z');
+        expect(isFrequencyEligible(makePopup({ frequency: 'once_per_day' }), { lastSeenAt: seenYesterday }, now)).toBe(true);
+    });
+});
+
+describe('pickEligiblePopup — الأولوية الأعلى تفوز، فالأحدث إنشاءً عند التعادل', () => {
+    const now = new Date('2026-06-15T12:00:00Z');
+    const user = { gender: 'male', createdAt: new Date('2020-01-01') };
+
+    test('تختار الأولوية الأعلى من بين عدة مؤهَّلات', () => {
+        const low = makePopup({ _id: 'low', priority: 1 });
+        const high = makePopup({ _id: 'high', priority: 9 });
+        expect(pickEligiblePopup([low, high], {}, user, now)._id).toBe('high');
+    });
+
+    test('عند تعادل الأولوية: الأحدث إنشاءً (createdAt) يفوز', () => {
+        const older = makePopup({ _id: 'older', priority: 5, createdAt: new Date('2026-01-01') });
+        const newer = makePopup({ _id: 'newer', priority: 5, createdAt: new Date('2026-05-01') });
+        expect(pickEligiblePopup([older, newer], {}, user, now)._id).toBe('newer');
+    });
+
+    test('تستبعد غير المؤهَّلة (جمهور/تاريخ/تكرار) حتى لو أولويتها أعلى', () => {
+        const ineligibleHighPriority = makePopup({ _id: 'bad', priority: 100, audience: 'female' });
+        const eligibleLowPriority = makePopup({ _id: 'good', priority: 1, audience: 'all' });
+        expect(pickEligiblePopup([ineligibleHighPriority, eligibleLowPriority], {}, user, now)._id).toBe('good');
+    });
+
+    test('لا مؤهَّلة إطلاقاً: null', () => {
+        const bad = makePopup({ _id: 'bad', audience: 'female' });
+        expect(pickEligiblePopup([bad], {}, { gender: 'male' }, now)).toBeNull();
+    });
+
+    test('تتجاهل مُعطَّلة (enabled:false) حتى لو بقية الشروط مستوفاة', () => {
+        const disabled = makePopup({ _id: 'disabled', enabled: false });
+        expect(pickEligiblePopup([disabled], {}, user, now)).toBeNull();
+    });
+});
+
+// =====================================================
+// ✅ getEligiblePopup — الكونترولر (محاكاة الاستعلامات)
+// =====================================================
+describe('getEligiblePopup', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('يختار الأعلى أولوية من المرشَّحين، ويُسجِّل "شوهدت" فوراً لها عبر upsert ذرّي', async () => {
+        jest.spyOn(User, 'findById').mockReturnValue({ select: () => Promise.resolve({ _id: 'u1', gender: 'male', createdAt: new Date('2020-01-01') }) });
+        const popups = [makePopup({ _id: 'p1', priority: 1 }), makePopup({ _id: 'p2', priority: 5 })];
+        jest.spyOn(AnnouncementPopup, 'find').mockReturnValue({ lean: () => Promise.resolve(popups) });
+        jest.spyOn(AnnouncementPopupSeen, 'find').mockReturnValue({ select: () => ({ lean: () => Promise.resolve([]) }) });
+        const upsertSpy = jest.spyOn(AnnouncementPopupSeen, 'findOneAndUpdate').mockResolvedValue({});
+
+        const req = { user: { id: 'u1' } };
+        const res = makeRes();
+        await announcementPopupController.getEligiblePopup(req, res);
+
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, popup: expect.objectContaining({ _id: 'p2' }) }));
+        expect(upsertSpy).toHaveBeenCalledWith(
+            expect.objectContaining({ user: 'u1', popup: 'p2' }),
+            expect.objectContaining({ $set: expect.objectContaining({ lastSeenAt: expect.any(Date) }) }),
+            expect.objectContaining({ upsert: true })
+        );
+    });
+
+    test('لا مرشَّحين إطلاقاً (enabled/from/to استبعدتهم جميعاً بالاستعلام): popup:null بلا أي كتابة', async () => {
+        jest.spyOn(User, 'findById').mockReturnValue({ select: () => Promise.resolve({ _id: 'u1', gender: 'male' }) });
+        jest.spyOn(AnnouncementPopup, 'find').mockReturnValue({ lean: () => Promise.resolve([]) });
+        const upsertSpy = jest.spyOn(AnnouncementPopupSeen, 'findOneAndUpdate').mockResolvedValue({});
+
+        const req = { user: { id: 'u1' } };
+        const res = makeRes();
+        await announcementPopupController.getEligiblePopup(req, res);
+
+        expect(res.json).toHaveBeenCalledWith({ success: true, popup: null });
+        expect(upsertSpy).not.toHaveBeenCalled();
+    });
+
+    test('مرشَّحون موجودون لكن كلهم غير مؤهَّلين فعلياً (تكرار/جمهور): popup:null بلا كتابة', async () => {
+        jest.spyOn(User, 'findById').mockReturnValue({ select: () => Promise.resolve({ _id: 'u1', gender: 'female' }) });
+        jest.spyOn(AnnouncementPopup, 'find').mockReturnValue({ lean: () => Promise.resolve([makePopup({ _id: 'p1', audience: 'male' })]) });
+        jest.spyOn(AnnouncementPopupSeen, 'find').mockReturnValue({ select: () => ({ lean: () => Promise.resolve([]) }) });
+        const upsertSpy = jest.spyOn(AnnouncementPopupSeen, 'findOneAndUpdate').mockResolvedValue({});
+
+        const req = { user: { id: 'u1' } };
+        const res = makeRes();
+        await announcementPopupController.getEligiblePopup(req, res);
+
+        expect(res.json).toHaveBeenCalledWith({ success: true, popup: null });
+        expect(upsertSpy).not.toHaveBeenCalled();
+    });
+});
+
+// =====================================================
+// ✅ validateActionTarget — التحقّق من صحة الإجراء (room/profile يحتاجان هدفاً موجوداً فعلياً)
+// =====================================================
+describe('validateActionTarget', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('none: مقبول بلا targetId', async () => {
+        expect(await announcementPopupController.validateActionTarget({ type: 'none' })).toBeNull();
+    });
+
+    test('shop/recharge/fanclub: مقبولة بلا targetId', async () => {
+        expect(await announcementPopupController.validateActionTarget({ type: 'shop' })).toBeNull();
+        expect(await announcementPopupController.validateActionTarget({ type: 'recharge' })).toBeNull();
+        expect(await announcementPopupController.validateActionTarget({ type: 'fanclub' })).toBeNull();
+    });
+
+    test('shop/recharge/fanclub: مرفوضة لو أُرسل معها targetId (لا معنى له)', async () => {
+        expect(await announcementPopupController.validateActionTarget({ type: 'shop', targetId: 'abc' })).toMatch(/لا يقبل معرّف هدف/);
+    });
+
+    test('room: مرفوض بلا targetId', async () => {
+        expect(await announcementPopupController.validateActionTarget({ type: 'room', targetId: '' })).toMatch(/معرّف الغرفة مطلوب/);
+    });
+
+    test('room: مرفوض بصيغة معرّف غير صالحة', async () => {
+        expect(await announcementPopupController.validateActionTarget({ type: 'room', targetId: 'not-a-valid-id' })).toMatch(/معرّف الغرفة غير صالح/);
+    });
+
+    test('room: مرفوض لو الغرفة غير موجودة فعلياً', async () => {
+        jest.spyOn(VoiceRoom, 'exists').mockResolvedValue(null);
+        const err = await announcementPopupController.validateActionTarget({ type: 'room', targetId: '507f1f77bcf86cd799439011' });
+        expect(err).toMatch(/الغرفة المحدَّدة غير موجودة/);
+    });
+
+    test('room: مقبول لو الغرفة موجودة فعلياً', async () => {
+        jest.spyOn(VoiceRoom, 'exists').mockResolvedValue({ _id: '507f1f77bcf86cd799439011' });
+        const err = await announcementPopupController.validateActionTarget({ type: 'room', targetId: '507f1f77bcf86cd799439011' });
+        expect(err).toBeNull();
+    });
+
+    test('profile: مقبول بمعرّف Mongo حقيقي موجود', async () => {
+        jest.spyOn(User, 'exists').mockResolvedValue({ _id: '507f1f77bcf86cd799439011' });
+        const err = await announcementPopupController.validateActionTarget({ type: 'profile', targetId: '507f1f77bcf86cd799439011' });
+        expect(err).toBeNull();
+    });
+
+    test('profile: مقبول بـcustomId (9 أرقام) موجود', async () => {
+        jest.spyOn(User, 'exists').mockResolvedValue({ _id: 'x' });
+        const err = await announcementPopupController.validateActionTarget({ type: 'profile', targetId: '123456789' });
+        expect(err).toBeNull();
+    });
+
+    test('profile: مرفوض لو المستخدم غير موجود', async () => {
+        jest.spyOn(User, 'exists').mockResolvedValue(null);
+        const err = await announcementPopupController.validateActionTarget({ type: 'profile', targetId: '123456789' });
+        expect(err).toMatch(/المستخدم المحدَّد غير موجود/);
+    });
+
+    test('profile: مرفوض بصيغة غير صالحة (لا 24-hex ولا 9 أرقام)', async () => {
+        const err = await announcementPopupController.validateActionTarget({ type: 'profile', targetId: 'abc' });
+        expect(err).toMatch(/المستخدم المحدَّد غير موجود/);
+    });
+
+    test('نوع إجراء غير معروف: مرفوض', async () => {
+        const err = await announcementPopupController.validateActionTarget({ type: 'external_url' });
+        expect(err).toMatch(/نوع الإجراء غير صالح/);
+    });
+});
+
+// =====================================================
+// ✅ أدمن فقط — توكن غير أدمن يُرفَض بـadminAuth قبل الوصول للكونترولر (نفس نمط
+// dailyCheckinController.test.js بالضبط)
+// =====================================================
+describe('GET/POST/PUT/DELETE /api/admin/announcement-popups — توكن غير أدمن يُرفَض', () => {
+    let server, baseUrl;
+
+    beforeAll(async () => {
+        const app = express();
+        app.use(express.json());
+        app.use('/api/admin', require('../../routes/admin'));
+        server = http.createServer(app);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        baseUrl = `http://127.0.0.1:${server.address().port}`;
+    });
+    afterAll(async () => { await new Promise((resolve) => server.close(resolve)); });
+    afterEach(() => jest.restoreAllMocks());
+
+    function nonAdminToken() {
+        jest.spyOn(User, 'findOne').mockReturnValue({ select: () => Promise.resolve(null) });
+        return jwt.sign({ id: 'u1' }, process.env.JWT_SECRET);
+    }
+
+    test('403 على GET /announcement-popups', async () => {
+        const token = nonAdminToken();
+        const res = await fetch(`${baseUrl}/api/admin/announcement-popups`, { headers: { Authorization: `Bearer ${token}` } });
+        expect(res.status).toBe(403);
+    });
+
+    test('403 على POST /announcement-popups', async () => {
+        const token = nonAdminToken();
+        const res = await fetch(`${baseUrl}/api/admin/announcement-popups`, {
+            method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({})
+        });
+        expect(res.status).toBe(403);
+    });
+
+    test('403 على PUT /announcement-popups/:id', async () => {
+        const token = nonAdminToken();
+        const res = await fetch(`${baseUrl}/api/admin/announcement-popups/507f1f77bcf86cd799439011`, {
+            method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({})
+        });
+        expect(res.status).toBe(403);
+    });
+
+    test('403 على DELETE /announcement-popups/:id', async () => {
+        const token = nonAdminToken();
+        const res = await fetch(`${baseUrl}/api/admin/announcement-popups/507f1f77bcf86cd799439011`, {
+            method: 'DELETE', headers: { Authorization: `Bearer ${token}` }
+        });
+        expect(res.status).toBe(403);
+    });
+});

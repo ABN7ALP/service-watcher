@@ -9,7 +9,8 @@ const adminAuth = require('../middleware/adminAuth');
 const adminController = require('../controllers/adminController');
 const depositIntentController = require('../controllers/depositIntentController');
 const agentController = require('../controllers/agentController');
-const { frameAssetUpload, receiptUpload, giftVideoUpload, cosmeticAssetUpload } = require('../utils/cloudinary');
+const { frameAssetUpload, receiptUpload, giftVideoUpload, cosmeticAssetUpload, announcementPopupUpload } = require('../utils/cloudinary');
+const announcementPopupController = require('../controllers/announcementPopupController');
 const { financialLimiter } = require('../middleware/globalMiddleware');
 
 // 🛡️ "فحص الآن" (صحة النظام): مفتاح ثابت وليس هوية الأدمن — الحد مرة كل 5 دقائق إجمالاً
@@ -93,6 +94,13 @@ router.delete('/cosmetics/:itemId', adminController.deleteCosmetic);
 // ✅ feat/daily-checkin: إعدادات هدايا الدخول اليومي (مستند واحد — جدول افتراضي/حملات/أيام خاصة)
 router.get('/checkin-config', adminController.getCheckinConfig);
 router.put('/checkin-config', adminController.saveCheckinConfig);
+
+// ✅ feat/announcement-popups: نوافذ الإعلانات المنبثقة — announcementPopupUpload (multer)
+// فقط على create/update (صورة اختيارية بالتحديث، إجبارية بالإنشاء — يُتحقَّق بالكنترولر)
+router.get('/announcement-popups', announcementPopupController.adminListPopups);
+router.post('/announcement-popups', announcementPopupUpload, announcementPopupController.adminCreatePopup);
+router.put('/announcement-popups/:popupId', announcementPopupUpload, announcementPopupController.adminUpdatePopup);
+router.delete('/announcement-popups/:popupId', announcementPopupController.adminDeletePopup);
 
 // ✅ استوديو الإطارات — frameAssetUpload (multer) فقط على create/update (الوحيدان اللذان قد
 // يحملان ملفاً مرفوعاً)؛ delete حذف ناعم بلا ملف، list بلا ملف

@@ -196,6 +196,39 @@ const uploadGiftVideo = (fileBuffer) => {
     });
 };
 
+// 5ز. Multer لصورة نافذة الإعلان المنبثقة (feat/announcement-popups — لوحة الإدارة) — نفس
+// فلتر الصور الشخصية (jpeg/png/gif/webp)، سقف 2MB صريح بالمواصفة ("size-capped")
+const announcementPopupUploadRaw = multer({
+    storage: storage,
+    fileFilter: profileImageFilter,
+    limits: { fileSize: 2 * 1024 * 1024 } // 2MB
+}).single('image');
+
+// 🐛 نفس نمط customGiftUpload أعلاه بالضبط
+function announcementPopupUpload(req, res, next) {
+    announcementPopupUploadRaw(req, res, (err) => {
+        if (!err) return next();
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(400).json({ success: false, message: 'حجم صورة الإعلان يجب ألا يتجاوز 2 ميجابايت' });
+        }
+        return res.status(400).json({ success: false, message: err.message || 'تعذّر رفع صورة الإعلان' });
+    });
+}
+
+// ✅ رفع صورة نافذة الإعلان — نفس نمط uploadCosmeticAsset أعلاه بالضبط
+const uploadAnnouncementPopupImage = (fileBuffer) => {
+    return new Promise((resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+            { folder: 'announcement_popups', resource_type: 'image' },
+            (error, result) => {
+                if (error) reject(error);
+                else resolve(result);
+            }
+        );
+        uploadStream.end(fileBuffer);
+    });
+};
+
 // 6. Multer للدردشات
 const chatUpload = multer({
     storage: storage,
@@ -521,6 +554,8 @@ module.exports = {
     uploadGiftVideo,          // دالة رفع فيديو مؤثر الهدية
     cosmeticAssetUpload,      // لصورتَي إطار/زخرفة فقاعة الدردشة (middleware — لوحة التحكم)
     uploadCosmeticAsset,      // دالة رفع صورة إطار/زخرفة فقاعة
+    announcementPopupUpload,      // لصورة نافذة الإعلان المنبثقة (middleware — لوحة التحكم)
+    uploadAnnouncementPopupImage, // دالة رفع صورة نافذة الإعلان
     chatUpload,               // للدردشات (middleware)
     uploadChatImage,          // دالة رفع صور الدردشة
     uploadChatVoice,          // دالة رفع صوت الدردشة

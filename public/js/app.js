@@ -9424,7 +9424,7 @@ function setDailyCheckinDot(visible) {
 
 async function initDailyCheckin() {
     const data = await fetchDailyCheckinStatus();
-    if (data.alreadyClaimedToday) { setDailyCheckinDot(false); return; }
+    if (data.alreadyClaimedToday) { setDailyCheckinDot(false); maybeShowAnnouncementPopup(); return; }
 
     const lastDismissedRaw = localStorage.getItem(DAILY_CHECKIN_DISMISS_LS_KEY);
     const lastDismissedAt = lastDismissedRaw ? parseInt(lastDismissedRaw, 10) : null;
@@ -9434,6 +9434,7 @@ async function initDailyCheckin() {
         showDailyCheckinPopup(data);
     } else {
         setDailyCheckinDot(true);
+        maybeShowAnnouncementPopup();
     }
 }
 
@@ -9455,6 +9456,11 @@ function dailyCheckinRewardHTML(reward) {
 
 function closeDailyCheckinPopup() {
     document.getElementById('daily-checkin-modal')?.remove();
+    // ✅ feat/announcement-popups: "بعد إغلاق نافذة الدخول اليومي" بالمواصفة — هذا هو مغلق
+    // النافذة الوحيد (× والاستلام كلاهما يصلان هنا)، فهو نقطة الاستمرار الصحيحة الوحيدة؛
+    // maybeShowAnnouncementPopup نفسها محمية بعلم تشغيل-مرة-واحدة فلا تتكرر لو أُعيد فتح/
+    // إغلاق نافذة الدخول اليومي يدوياً أكثر من مرة بنفس فتحة التطبيق (زر الهدايا بالرأس)
+    maybeShowAnnouncementPopup();
 }
 
 function showDailyCheckinPopup(data) {
@@ -9514,7 +9520,6 @@ function showDailyCheckinPopup(data) {
                 ? 'تم تسجيل حضورك — الكوينز محجوزة لحساب آخر مرتبط بجهازك'
                 : 'تم استلام هديتك بنجاح';
             showNotification(rewardText, result.data.blocked ? 'warning' : 'success');
-            closeDailyCheckinPopup();
         } catch (error) {
             console.error('[DAILY CHECKIN] claim error:', error);
             showNotification('خطأ في الاتصال بالخادم', 'error');
@@ -9531,6 +9536,78 @@ document.getElementById('daily-checkin-gift-btn')?.addEventListener('click', asy
         console.error('[DAILY CHECKIN] manual open error:', error);
     }
 });
+
+// =====================================================
+// ✅ feat/announcement-popups: نافذة إعلان منبثقة واحدة كحد أقصى بكل فتحة للتطبيق — تظهر بعد
+// إغلاق نافذة هدية الدخول اليومي (راجع maybeShowAnnouncementPopup أعلاه بـcloseDailyCheckinPopup/
+// initDailyCheckin). الأهلية والتسجيل ("شوهدت") كلاهما يُحسَمان بالخادم (راجع
+// announcementPopupController.getEligiblePopup) — العميل هنا فقط يعرض الناتج ويُنفِّذ الإجراء
+// =====================================================
+let announcementPopupAttempted = false; // ✅ علم مرة واحدة فقط لكل فتحة تطبيق — يمنع تكرار
+// الفحص لو أُعيد فتح/إغلاق نافذة الدخول اليومي يدوياً أكثر من مرة (زر الهدايا بالرأس)
+
+function maybeShowAnnouncementPopup() {
+    if (announcementPopupAttempted) return;
+    announcementPopupAttempted = true;
+    initAnnouncementPopups().catch((error) => console.error('[ANNOUNCEMENT POPUP] init error:', error));
+}
+
+async function initAnnouncementPopups() {
+    const response = await fetch('/api/announcements/eligible', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (!response.ok) return;
+    const result = await response.json();
+    if (!result.success || !result.popup) return;
+    showAnnouncementPopupModal(result.popup);
+}
+
+// ✅ تنفيذ إجراء النقر — مسارات داخل التطبيق فقط بالمواصفة (لا روابط خارجية إطلاقاً)، نفس
+// الدوال العامة المستخدَمة بكل مكان آخر بالتطبيق لفتح نفس الوجهات (room/profile عبر تنقّل حقيقي
+// لرابط /room و/u القابلين للمشاركة — راجع matchRoute؛ shop/recharge/fanclub عبر نفس الدوال
+// المستخدَمة من مركز الملف الشخصي مباشرة)
+function runAnnouncementPopupAction(action) {
+    if (!action || !action.type || action.type === 'none') return;
+    if (action.type === 'room') { window.location.href = `/room/${action.targetId}`; return; }
+    if (action.type === 'profile') { window.location.href = `/u/${action.targetId}`; return; }
+    if (action.type === 'shop') { showFrameShopModal(); return; }
+    if (action.type === 'recharge') { openRechargePage(); return; }
+    if (action.type === 'fanclub') {
+        const localUser = JSON.parse(localStorage.getItem('user') || '{}');
+        if (localUser._id) showFanClubSheet(localUser._id, localUser.username, localUser.profileImage);
+    }
+}
+
+function closeAnnouncementPopup() {
+    document.getElementById('announcement-popup-modal')?.remove();
+}
+
+function showAnnouncementPopupModal(popup) {
+    document.getElementById('announcement-popup-modal')?.remove();
+    const hasAction = popup.action && popup.action.type && popup.action.type !== 'none';
+    const modal = document.createElement('div');
+    modal.id = 'announcement-popup-modal';
+    modal.className = 'fixed inset-0 bg-black/60 z-[400] flex items-center justify-center p-4';
+    // 🛡️ "ترميز كل النص" بالمواصفة — title/text عربيان حرّان من الأدمن، يُمرَّران دوماً عبر
+    // escapeHtml قبل أي إدخال بالـDOM (لا innerHTML خام لأي منهما تحت أي ظرف)
+    modal.innerHTML = `
+        <div class="announcement-popup-card">
+            <button type="button" id="announcement-popup-close-btn" class="announcement-popup-close-btn">×</button>
+            <div id="announcement-popup-image-wrap" class="announcement-popup-image-wrap ${hasAction ? 'announcement-popup-clickable' : ''}">
+                <img src="${escapeHtml(popup.imageUrl)}" alt="" class="announcement-popup-image" loading="lazy" decoding="async">
+            </div>
+            ${popup.title ? `<p class="announcement-popup-title">${escapeHtml(popup.title)}</p>` : ''}
+            ${popup.text ? `<p class="announcement-popup-text">${escapeHtml(popup.text)}</p>` : ''}
+        </div>
+    `;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => { if (e.target.id === 'announcement-popup-modal') closeAnnouncementPopup(); });
+    document.getElementById('announcement-popup-close-btn').addEventListener('click', () => closeAnnouncementPopup());
+    if (hasAction) {
+        document.getElementById('announcement-popup-image-wrap').addEventListener('click', () => {
+            closeAnnouncementPopup();
+            runAnnouncementPopupAction(popup.action);
+        });
+    }
+}
 
 // --- ✅ إضافة عرض البيانات الجديدة ---
 // --- ✅ إضافة عرض البيانات الجديدة (النسخة المحسّنة) ---
