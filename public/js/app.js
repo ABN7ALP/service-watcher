@@ -19708,6 +19708,12 @@ function appendRoomGiftChatMessage({ fromUsername, toUsername, giftName, giftIco
     el.className = 'room-chat-message room-chat-gift-bubble';
     const qtyNum = quantity || 0;
     const qtyText = qtyNum > 1 ? `×${qtyNum.toLocaleString('en-US')} ` : '';
+    // ✅ مراجعة: "أنت أرسل" خاطئة نحوياً (فعل بصيغة الغائب مع ضمير المخاطَب) — سطر دردشتي
+    // الخاصة (fromUsername==='أنت'، راجع المُستدعي بـstartGiftComboSession) يستخدم صيغة المخاطَب
+    // المباشرة "أرسلتَ" بلا اسم فاعل منفصل؛ أي مُرسِل آخر يبقى بصيغة الغائب الصحيحة معه
+    const subjectVerb = fromUsername === 'أنت'
+        ? 'أرسلتَ'
+        : `<b>${escapeHtml(fromUsername)}</b> أرسل`;
     // 🛡️ أمان (توحيد المسار الآمن — راجع wireGiftImgFallback): giftImage/giftIcon هنا قد تصلان
     // من صدى بثّ عام (مستخدم آخر، قد تكون هدية مخصّصة صمّمها هو) — غير موثوقتين. العنصر يُبنى
     // بسلك DOM مباشر (src كخاصية، لا كنص HTML) بدل تضمينها خام داخل innerHTML كما كان سابقاً —
@@ -19715,7 +19721,7 @@ function appendRoomGiftChatMessage({ fromUsername, toUsername, giftName, giftIco
     el.innerHTML = `
         <i class="fas fa-gift room-chat-gift-bubble-icon"></i>
         <p class="room-chat-msg-line">
-            <b>${escapeHtml(fromUsername)}</b> أرسل <span class="room-chat-gift-qty">${qtyText}</span>${escapeHtml(giftName)} <span class="room-chat-gift-icon-slot"></span> إلى <b class="room-chat-gift-to">${escapeHtml(toUsername)}</b>
+            ${subjectVerb} <span class="room-chat-gift-qty">${qtyText}</span>${escapeHtml(giftName)} <span class="room-chat-gift-icon-slot"></span> إلى <b class="room-chat-gift-to">${escapeHtml(toUsername)}</b>
         </p>
     `;
     const iconSlot = el.querySelector('.room-chat-gift-icon-slot');
