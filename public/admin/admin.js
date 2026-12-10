@@ -1394,7 +1394,13 @@ class AdminDashboard {
         if (type === 'xp') return { type: 'xp', xpAmount: parseInt(root.querySelector('[data-rw="xp"]').value) || 0 };
         if (type === 'coins') return { type: 'coins', coinsAmount: parseInt(root.querySelector('[data-rw="coins"]').value) || 0 };
         const picker = root.querySelector('[data-rw="cosmeticPicker"]');
-        return { type: 'cosmetic', cosmeticType: type, cosmeticItem: picker.dataset.selectedId || null, cosmeticDays: parseInt(root.querySelector('[data-rw="cosDays"]').value) || 1 };
+        const selectedId = picker.dataset.selectedId || null;
+        // ✅ feat/checkin-popup-design: صورة التجميلي الحقيقية بمعاينة الأدمن أيضاً — نفس قائمة
+        // الكتالوج المحمَّلة أصلاً لشرائح الاختيار (ensureCheckinPickerData)، لا نداء شبكة إضافي
+        const catalog = (this._checkinPickerData && this._checkinPickerData[type]) || [];
+        const picked = catalog.find((it) => it._id === selectedId);
+        const cosmeticThumbUrl = picked ? (picked.imageUrl || picked.previewImage || picked.staticUrl || picked.assetUrl || null) : null;
+        return { type: 'cosmetic', cosmeticType: type, cosmeticItem: selectedId, cosmeticDays: parseInt(root.querySelector('[data-rw="cosDays"]').value) || 1, cosmeticThumbUrl };
     }
 
     // ✅ طلب صريح — بند 1: المعاينة تعكس آخر قسم عدَّله الأدمن (الأسبوع أو مناسبة مفتوحة) بنفس
