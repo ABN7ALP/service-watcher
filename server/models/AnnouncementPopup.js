@@ -22,10 +22,24 @@ const actionSchema = new mongoose.Schema({
 
 const audienceEnum = ['all', 'new_accounts', 'female', 'male'];
 const frequencyEnum = ['once_per_user', 'once_per_day'];
+// ✅ feat/popup-transparent-media: "بطاقة" (الشكل الحالي) أو "بلا خلفية" (الوسائط تطفو فوق
+// الشاشة المعتمة مباشرة بلا صندوق — راجع buildAnnouncementPopupTransparent بالعميل)
+const shapeEnum = ['card', 'transparent'];
 
 const announcementPopupSchema = new mongoose.Schema({
     // ✅ الصورة اختيارية — بلا صورة تُعرض بطاقة مدمجة بالعنوان/النص فقط (راجع showAnnouncementPopupModal)
     imageUrl: { type: String, default: '' },
+    // ✅ JPG لا يملك قناة ألفا إطلاقاً (الصيغة نفسها) — يُحسَب وقت الرفع من توقيع البايتات
+    // الحقيقي (detectRealFileType)، لا امتداد/mimetype مُرسَل من العميل؛ يُستخدَم بشكل='بلا خلفية'
+    // فقط لعرض الصورة بزوايا دائرية بدل "تعويمها" (لا معنى لتعويم مستطيل معتم على المشهد)
+    imageIsOpaque: { type: Boolean, default: false },
+    shape: { type: String, enum: shapeEnum, default: 'card' },
+    // ✅ فيديو شفاف قصير (نفس تنسيق الألفا المكدَّس وعارض WebGL المستخدَمين لفيديو الهدايا —
+    // راجع stackedAlphaVideoRenderer.js)؛ بديل اختياري للصورة، لا يُستخدَم إلا بشكل='بلا خلفية'
+    videoUrl: { type: String, default: '' },
+    // ✅ إطار ثابت مُولَّد من Cloudinary وقت رفع الفيديو — يُعرَض بديلاً عن الفيديو تلقائياً حين
+    // لا يدعم المتصفح WebGL أو بوضع الأجهزة الضعيفة/الخفيف (راجع "lite mode" بملاحظات المهمة)
+    videoPosterUrl: { type: String, default: '' },
     title: { type: String, maxlength: 80, default: '' },
     text: { type: String, maxlength: 300, default: '' },
     // ✅ نص زر الإجراء — يُعرض فقط لو action.type !== 'none' (راجع العميل)؛ الأدمن يُخصِّصه، "اذهب" افتراضياً
@@ -57,3 +71,4 @@ module.exports.ACTION_TYPES = ACTION_TYPES;
 module.exports.ACTION_TYPES_REQUIRING_TARGET = ACTION_TYPES_REQUIRING_TARGET;
 module.exports.AUDIENCE_TYPES = audienceEnum;
 module.exports.FREQUENCY_TYPES = frequencyEnum;
+module.exports.SHAPE_TYPES = shapeEnum;

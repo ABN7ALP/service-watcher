@@ -196,22 +196,32 @@ const uploadGiftVideo = (fileBuffer) => {
     });
 };
 
-// 5ز. Multer لصورة نافذة الإعلان المنبثقة (feat/announcement-popups — لوحة الإدارة) — نفس
-// فلتر الصور الشخصية (jpeg/png/gif/webp)، سقف 2MB صريح بالمواصفة ("size-capped")
+// 5ز. Multer لوسائط نافذة الإعلان المنبثقة (feat/announcement-popups، وسَّعها
+// feat/popup-transparent-media لحقلين اختياريين: صورة (jpeg/png/gif/webp، سقف 1.5MB) أو فيديو
+// mp4 قصير (شكل "بلا خلفية"، نفس تنسيق الألفا المكدَّس المستخدَم بفيديو الهدايا، سقف 3MB).
+// حد multer نفسه هو الأعلى بينهما (3MB) لأن مثيل multer واحد لا يملك سقفاً منفصلاً لكل حقل؛
+// سقف الصورة الأدق (1.5MB) يُطبَّق صريحاً بالكنترولر بعد نجاح الرفع (راجع adminCreate/UpdatePopup)
+const announcementPopupMediaFilter = (req, file, cb) => {
+    if (file.fieldname === 'video') {
+        if (file.mimetype === 'video/mp4') return cb(null, true);
+        return cb(new Error('نوع فيديو الإعلان غير مدعوم. المسموح: mp4 فقط'));
+    }
+    return profileImageFilter(req, file, cb);
+};
 const announcementPopupUploadRaw = multer({
     storage: storage,
-    fileFilter: profileImageFilter,
-    limits: { fileSize: 2 * 1024 * 1024 } // 2MB
-}).single('image');
+    fileFilter: announcementPopupMediaFilter,
+    limits: { fileSize: 3 * 1024 * 1024 } // 3MB (سقف الفيديو الأعلى؛ سقف الصورة 1.5MB يُفرَض بالكنترولر)
+}).fields([{ name: 'image', maxCount: 1 }, { name: 'video', maxCount: 1 }]);
 
 // 🐛 نفس نمط customGiftUpload أعلاه بالضبط
 function announcementPopupUpload(req, res, next) {
     announcementPopupUploadRaw(req, res, (err) => {
         if (!err) return next();
         if (err.code === 'LIMIT_FILE_SIZE') {
-            return res.status(400).json({ success: false, message: 'حجم صورة الإعلان يجب ألا يتجاوز 2 ميجابايت' });
+            return res.status(400).json({ success: false, message: 'حجم ملف الإعلان يجب ألا يتجاوز 3 ميجابايت' });
         }
-        return res.status(400).json({ success: false, message: err.message || 'تعذّر رفع صورة الإعلان' });
+        return res.status(400).json({ success: false, message: err.message || 'تعذّر رفع وسائط الإعلان' });
     });
 }
 
@@ -220,6 +230,25 @@ const uploadAnnouncementPopupImage = (fileBuffer) => {
     return new Promise((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
             { folder: 'announcement_popups', resource_type: 'image' },
+            (error, result) => {
+                if (error) reject(error);
+                else resolve(result);
+            }
+        );
+        uploadStream.end(fileBuffer);
+    });
+};
+
+// ✅ feat/popup-transparent-media: رفع فيديو نافذة الإعلان الشفاف — نفس نمط uploadGiftVideo
+// بالضبط؛ eager لإطار poster (jpg) يُولَّد فوراً وقت الرفع (لا طلب لاحق) — يُعرَض بديلاً عن
+// الفيديو تلقائياً حين لا يدعم المتصفح WebGL أو بوضع الأجهزة الضعيفة (راجع buildPopupVideoMedia)
+const uploadAnnouncementPopupVideo = (fileBuffer) => {
+    return new Promise((resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+            {
+                folder: 'announcement_popup_videos', resource_type: 'video',
+                eager: [{ format: 'jpg', resource_type: 'video' }], eager_async: false
+            },
             (error, result) => {
                 if (error) reject(error);
                 else resolve(result);
@@ -291,12 +320,13 @@ const assertRealType = (buffer, allowedTypes) => {
     return realType;
 };
 
-// 7. دالة مساعدة لحذف الصورة القديمة من Cloudinary
-const deleteFromCloudinary = async (publicId) => {
+// 7. دالة مساعدة لحذف الصورة (أو الفيديو، راجع resourceType — feat/popup-transparent-media)
+// القديمة من Cloudinary
+const deleteFromCloudinary = async (publicId, resourceType = 'image') => {
     try {
-        await cloudinary.uploader.destroy(publicId);
+        await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
     } catch (error) {
-        console.error("Error deleting old image from Cloudinary:", error);
+        console.error("Error deleting old media from Cloudinary:", error);
     }
 };
 
@@ -554,8 +584,9 @@ module.exports = {
     uploadGiftVideo,          // دالة رفع فيديو مؤثر الهدية
     cosmeticAssetUpload,      // لصورتَي إطار/زخرفة فقاعة الدردشة (middleware — لوحة التحكم)
     uploadCosmeticAsset,      // دالة رفع صورة إطار/زخرفة فقاعة
-    announcementPopupUpload,      // لصورة نافذة الإعلان المنبثقة (middleware — لوحة التحكم)
+    announcementPopupUpload,      // لوسائط نافذة الإعلان المنبثقة (middleware — لوحة التحكم)
     uploadAnnouncementPopupImage, // دالة رفع صورة نافذة الإعلان
+    uploadAnnouncementPopupVideo, // دالة رفع فيديو نافذة الإعلان الشفاف + poster
     chatUpload,               // للدردشات (middleware)
     uploadChatImage,          // دالة رفع صور الدردشة
     uploadChatVoice,          // دالة رفع صوت الدردشة
