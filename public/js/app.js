@@ -9500,14 +9500,18 @@ function showDailyCheckinPopup(data) {
             localStorage.removeItem(DAILY_CHECKIN_DISMISS_LS_KEY);
             setDailyCheckinDot(false);
             await refreshUserData();
+            // 🛡️ مراجعة PR: لحظة نجاح قصيرة (الجائزة تكبر وتطير للأعلى، الزر يتلاشى معها) قبل
+            // الإغلاق — لا تبقى البطاقة مفتوحة بزر "استلم الآن" معتماً كحالة استقرار نهائية.
+            // الإغلاق قبل التوست يبقى كما هو (راجع تعليق topMostOpenSheetEl أدناه)
+            await window.DailyCheckinPopupRender.playClaimSuccess(card);
+            closeDailyCheckinPopup();
             // ✅ مراجعة PR: إغلاق النافذة قبل إظهار التوست — topMostOpenSheetEl() (يستخدمها
             // showBottomToast داخلياً لحساب موضع التوست) تفحص أي عنصر id ينتهي بـ"-modal" ما
             // زال بالـDOM؛ لو استُدعي التوست قبل إزالة #daily-checkin-modal فستُحتسَب كـ"أعلى
             // نافذة مفتوحة" خطأً فيُحسَب موضع التوست بالنسبة لها وهي بصدد الإزالة فوراً
-            closeDailyCheckinPopup();
             const rewardText = result.data.blocked
                 ? 'تم تسجيل حضورك — الكوينز محجوزة لحساب آخر مرتبط بجهازك'
-                : 'تم استلام هديتك بنجاح';
+                : `حصلت على ${window.DailyCheckinPopupRender.rewardTextShort(result.data.reward) || 'هديتك'}`;
             showNotification(rewardText, result.data.blocked ? 'warning' : 'success');
         } catch (error) {
             console.error('[DAILY CHECKIN] claim error:', error);

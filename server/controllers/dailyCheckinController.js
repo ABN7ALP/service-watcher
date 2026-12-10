@@ -18,7 +18,7 @@ const experienceManager = require('../utils/experienceManager');
 const { getCurrentDayStart } = require('../utils/poolWeek');
 const { resolveDailyCheckinReward, resolveFullCycle } = require('../utils/dailyCheckinRewards');
 
-function serializeReward(reward) {
+function serializeReward(reward, thumbMap) {
     if (!reward) return null;
     const out = { type: reward.type, label: reward.label || '' };
     if (reward.type === 'xp') out.xpAmount = reward.xpAmount || 0;
@@ -27,8 +27,29 @@ function serializeReward(reward) {
         out.cosmeticType = reward.cosmeticType;
         out.cosmeticItem = reward.cosmeticItem;
         out.cosmeticDays = reward.cosmeticDays || 1;
+        out.cosmeticThumbUrl = (thumbMap && reward.cosmeticItem) ? (thumbMap.get(String(reward.cosmeticItem)) || null) : null;
     }
     return out;
+}
+
+// ✅ feat/checkin-popup-design: صورة التجميلي الحقيقية بالنافذة (بدل أيقونة عامة دوماً) — استعلام
+// واحد مجمَّع لكل نوع (لا N+1 لكل يوم بالدورة، 7 أيام كحد أقصى على أي حال) قبل بناء fullCycle
+async function buildCosmeticThumbMap(rawCycleRewards) {
+    const frameIds = [], cosIds = [];
+    for (const reward of rawCycleRewards) {
+        if (reward && reward.type === 'cosmetic' && reward.cosmeticItem) {
+            (reward.cosmeticType === 'frame' ? frameIds : cosIds).push(reward.cosmeticItem);
+        }
+    }
+    const map = new Map();
+    if (!frameIds.length && !cosIds.length) return map;
+    const [frames, items] = await Promise.all([
+        frameIds.length ? ProfileFrame.find({ _id: { $in: frameIds } }).select('assetUrl staticUrl').lean() : Promise.resolve([]),
+        cosIds.length ? CosmeticItem.find({ _id: { $in: cosIds } }).select('imageUrl').lean() : Promise.resolve([])
+    ]);
+    frames.forEach((f) => map.set(String(f._id), f.assetUrl || f.staticUrl || null));
+    items.forEach((i) => map.set(String(i._id), i.imageUrl || null));
+    return map;
 }
 
 // ✅ حالة اليوم — تُستدعى عند كل فتح للتطبيق/الموقع لمعرفة هل استُلمت هدية اليوم بعد، والجدول
@@ -47,9 +68,11 @@ exports.getStatus = async (req, res) => {
         const dayToClaim = continuesStreak ? checkin.day : 1;
         const alreadyClaimedToday = !!(checkin && checkin.lastClaimDate && checkin.lastClaimDate >= todayStart);
 
-        const fullCycle = resolveFullCycle(config, now, dayToClaim).map((d) => ({
+        const rawCycle = resolveFullCycle(config, now, dayToClaim);
+        const thumbMap = await buildCosmeticThumbMap(rawCycle.map((d) => d.reward));
+        const fullCycle = rawCycle.map((d) => ({
             day: d.day,
-            reward: serializeReward(d.reward),
+            reward: serializeReward(d.reward, thumbMap),
             source: d.source,
             claimed: d.day < dayToClaim || (d.day === dayToClaim && alreadyClaimedToday),
             isToday: d.day === dayToClaim
