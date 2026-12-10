@@ -134,12 +134,6 @@ mongoose.connect(process.env.MONGODB_URI)
         console.log('✅ MongoDB connected successfully.');
         await require('./utils/autoSeed')();
 
-        // 🛡️ feat/follow-v2: ترحيل مصفوفات المتابعة/الصداقة القديمة لمجموعة Follow — تحكّم
-        // مُشغِّل صريح عبر FOLLOW_MIGRATION (off|dry|apply)، لكن لا يحجب server.listen() أو
-        // migrationGate إطلاقاً (راجع الشرح أعلى followMigration.js — إضافي بطبيعته، آمن
-        // للتزامن مع مسار المتابعة الجديد العامل بالتوازي بصرف النظر عن اكتمال هذا الترحيل)
-        await require('./utils/followMigration').resolveMigrationStartup();
-
         // 🛡️ راجع #181: تفريغ profileImage/coverImage القديمة غير المسموحة (ما قبل isAllowedUserImageUrl)
         // — تحكّم مُشغِّل صريح عبر IMAGE_URL_CLEANUP (off|dry|apply)، إضافي بالكامل ولا يحجب شيئاً
         await require('./utils/imageUrlCleanupJob').resolveStartup();
