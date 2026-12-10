@@ -3,6 +3,16 @@
 const cloudinary = require('cloudinary').v2;
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const sharp = require('sharp');
+const { execFile } = require('child_process');
+
+// ✅ طلب صريح (مراجعة PR #185): Railway/nixpacks لا يضمن وجود ffmpeg/ffprobe كبرنامج نظام —
+// ffmpeg-static/ffprobe-static (dependencies حقيقية بـpackage.json، لا devDependencies) تُنزِّل
+// ثنائياً مستقلاً عن المنصّة وقت npm install فتعمل بأي بيئة نشر بلا اعتماد على حزمة نظام خارجية
+const FFMPEG_PATH = require('ffmpeg-static') || 'ffmpeg';
+const FFPROBE_PATH = require('ffprobe-static').path || 'ffprobe';
 
 // 1. إعداد Cloudinary باستخدام متغيرات البيئة
 cloudinary.config({
@@ -196,22 +206,32 @@ const uploadGiftVideo = (fileBuffer) => {
     });
 };
 
-// 5ز. Multer لصورة نافذة الإعلان المنبثقة (feat/announcement-popups — لوحة الإدارة) — نفس
-// فلتر الصور الشخصية (jpeg/png/gif/webp)، سقف 2MB صريح بالمواصفة ("size-capped")
+// 5ز. Multer لوسائط نافذة الإعلان المنبثقة (feat/announcement-popups، وسَّعها
+// feat/popup-transparent-media لحقلين اختياريين: صورة (jpeg/png/gif/webp، سقف 1.5MB) أو فيديو
+// mp4 قصير (شكل "بلا خلفية"، نفس تنسيق الألفا المكدَّس المستخدَم بفيديو الهدايا، سقف 3MB).
+// حد multer نفسه هو الأعلى بينهما (3MB) لأن مثيل multer واحد لا يملك سقفاً منفصلاً لكل حقل؛
+// سقف الصورة الأدق (1.5MB) يُطبَّق صريحاً بالكنترولر بعد نجاح الرفع (راجع adminCreate/UpdatePopup)
+const announcementPopupMediaFilter = (req, file, cb) => {
+    if (file.fieldname === 'video') {
+        if (file.mimetype === 'video/mp4') return cb(null, true);
+        return cb(new Error('نوع فيديو الإعلان غير مدعوم. المسموح: mp4 فقط'));
+    }
+    return profileImageFilter(req, file, cb);
+};
 const announcementPopupUploadRaw = multer({
     storage: storage,
-    fileFilter: profileImageFilter,
-    limits: { fileSize: 2 * 1024 * 1024 } // 2MB
-}).single('image');
+    fileFilter: announcementPopupMediaFilter,
+    limits: { fileSize: 3 * 1024 * 1024 } // 3MB (سقف الفيديو الأعلى؛ سقف الصورة 1.5MB يُفرَض بالكنترولر)
+}).fields([{ name: 'image', maxCount: 1 }, { name: 'video', maxCount: 1 }]);
 
 // 🐛 نفس نمط customGiftUpload أعلاه بالضبط
 function announcementPopupUpload(req, res, next) {
     announcementPopupUploadRaw(req, res, (err) => {
         if (!err) return next();
         if (err.code === 'LIMIT_FILE_SIZE') {
-            return res.status(400).json({ success: false, message: 'حجم صورة الإعلان يجب ألا يتجاوز 2 ميجابايت' });
+            return res.status(400).json({ success: false, message: 'حجم ملف الإعلان يجب ألا يتجاوز 3 ميجابايت' });
         }
-        return res.status(400).json({ success: false, message: err.message || 'تعذّر رفع صورة الإعلان' });
+        return res.status(400).json({ success: false, message: err.message || 'تعذّر رفع وسائط الإعلان' });
     });
 }
 
@@ -227,6 +247,100 @@ const uploadAnnouncementPopupImage = (fileBuffer) => {
         );
         uploadStream.end(fileBuffer);
     });
+};
+
+const smoothstep = (edge0, edge1, x) => {
+    const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+};
+
+const execFileP = (cmd, args) => new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+    });
+});
+
+// ✅ طلب صريح (مراجعة PR #185): poster الفيديو كان يُولَّد بـeager Cloudinary خام (jpg لإطار غير
+// مُفكوك الترميز من فيديو الألفا المكدَّس) فيظهر صندوقاً أسود معتماً بوضع lite/no-WebGL. هذه
+// الدالة تستخرج إطاراً فعلياً عبر ffmpeg/ffprobe، تفكّه بنفس تقسيم stackedAlphaVideoRenderer.js
+// (نصف علوي = لون، نصف سفلي = قناة ألفا من قناة R) عبر sharp، وترفع PNG شفاف حقيقي. أي فشل في
+// أي خطوة يُبتلَع (poster بديل غير ضروري لإتمام رفع الفيديو) فيُترَك videoPosterUrl فارغاً، والعميل
+// يتراجع تلقائياً للبطاقة النصية المصغَّرة بدل عرض صندوق أسود (راجع buildPopupVideoMedia)
+async function generateStackedAlphaPoster(fileBuffer) {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'popup-poster-'));
+    try {
+        const srcPath = path.join(tempDir, 'source.mp4');
+        const framePath = path.join(tempDir, 'frame.png');
+        fs.writeFileSync(srcPath, fileBuffer);
+
+        const durationOut = await execFileP(FFPROBE_PATH, [
+            '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', srcPath
+        ]);
+        const duration = parseFloat(String(durationOut).trim()) || 0;
+        const timestamp = duration > 0.2 ? duration / 2 : 0;
+
+        await execFileP(FFMPEG_PATH, [
+            '-ss', String(timestamp), '-i', srcPath, '-frames:v', '1', '-f', 'image2', '-y', framePath
+        ]);
+
+        const { data, info } = await sharp(framePath).raw().toBuffer({ resolveWithObject: true });
+        const { width, height, channels } = info;
+        const topHeight = Math.floor(height / 2);
+        const rgba = Buffer.alloc(width * topHeight * 4);
+        for (let y = 0; y < topHeight; y++) {
+            // ⚠️ نفس GFX_EDGE_FEATHER_GLSL بـstackedAlphaVideoRenderer.js بالضبط (نفس smoothstep
+            // بنفس الحواف) كي يتطابق الـposter الثابت مع إطار الفيديو الحقيقي المرسوم بـWebGL حرفياً
+            const ny = (y + 0.5) / topHeight;
+            const featherY = smoothstep(0, 0.08, ny) * smoothstep(0, 0.08, 1 - ny);
+            for (let x = 0; x < width; x++) {
+                const nx = (x + 0.5) / width;
+                const featherX = smoothstep(0, 0.04, nx) * smoothstep(0, 0.04, 1 - nx);
+                const topIdx = (y * width + x) * channels;
+                const bottomIdx = ((y + topHeight) * width + x) * channels;
+                const outIdx = (y * width + x) * 4;
+                rgba[outIdx] = data[topIdx];
+                rgba[outIdx + 1] = data[topIdx + 1];
+                rgba[outIdx + 2] = data[topIdx + 2];
+                rgba[outIdx + 3] = Math.round(data[bottomIdx] * featherY * featherX); // قناة R من النصف السفلي = الألفا
+            }
+        }
+        const posterBuffer = await sharp(rgba, { raw: { width, height: topHeight, channels: 4 } }).png().toBuffer();
+
+        return await new Promise((resolve, reject) => {
+            const uploadStream = cloudinary.uploader.upload_stream(
+                { folder: 'announcement_popup_video_posters', resource_type: 'image' },
+                (error, result) => (error ? reject(error) : resolve(result))
+            );
+            uploadStream.end(posterBuffer);
+        });
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+}
+
+// ✅ feat/popup-transparent-media: رفع فيديو نافذة الإعلان الشفاف — نفس نمط uploadGiftVideo
+// بالضبط، بالإضافة لتوليد poster شفاف حقيقي (راجع generateStackedAlphaPoster أعلاه). فشل توليد
+// الـposter لا يُفشِل رفع الفيديو نفسه — posterUrl يُترَك فارغاً فقط
+const uploadAnnouncementPopupVideo = async (fileBuffer) => {
+    const uploaded = await new Promise((resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+            { folder: 'announcement_popup_videos', resource_type: 'video' },
+            (error, result) => (error ? reject(error) : resolve(result))
+        );
+        uploadStream.end(fileBuffer);
+    });
+
+    let posterUrl = '';
+    try {
+        const poster = await generateStackedAlphaPoster(fileBuffer);
+        posterUrl = poster.secure_url || '';
+        console.log('[announcement-popup] poster شفاف وُلِّد بنجاح:', posterUrl);
+    } catch (err) {
+        console.warn('[announcement-popup] تعذّر توليد poster شفاف (غير حرج — الفيديو رُفع، lite mode سيتراجع للبطاقة النصية):', err.message);
+    }
+
+    return { ...uploaded, posterUrl };
 };
 
 // 6. Multer للدردشات
@@ -291,12 +405,13 @@ const assertRealType = (buffer, allowedTypes) => {
     return realType;
 };
 
-// 7. دالة مساعدة لحذف الصورة القديمة من Cloudinary
-const deleteFromCloudinary = async (publicId) => {
+// 7. دالة مساعدة لحذف الصورة (أو الفيديو، راجع resourceType — feat/popup-transparent-media)
+// القديمة من Cloudinary
+const deleteFromCloudinary = async (publicId, resourceType = 'image') => {
     try {
-        await cloudinary.uploader.destroy(publicId);
+        await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
     } catch (error) {
-        console.error("Error deleting old image from Cloudinary:", error);
+        console.error("Error deleting old media from Cloudinary:", error);
     }
 };
 
@@ -554,8 +669,10 @@ module.exports = {
     uploadGiftVideo,          // دالة رفع فيديو مؤثر الهدية
     cosmeticAssetUpload,      // لصورتَي إطار/زخرفة فقاعة الدردشة (middleware — لوحة التحكم)
     uploadCosmeticAsset,      // دالة رفع صورة إطار/زخرفة فقاعة
-    announcementPopupUpload,      // لصورة نافذة الإعلان المنبثقة (middleware — لوحة التحكم)
+    announcementPopupUpload,      // لوسائط نافذة الإعلان المنبثقة (middleware — لوحة التحكم)
     uploadAnnouncementPopupImage, // دالة رفع صورة نافذة الإعلان
+    uploadAnnouncementPopupVideo, // دالة رفع فيديو نافذة الإعلان الشفاف + poster
+    generateStackedAlphaPoster, // دالة توليد poster شفاف من فيديو ألفا مكدَّس (للاختبار المباشر)
     chatUpload,               // للدردشات (middleware)
     uploadChatImage,          // دالة رفع صور الدردشة
     uploadChatVoice,          // دالة رفع صوت الدردشة

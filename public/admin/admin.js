@@ -2017,9 +2017,22 @@ class AdminDashboard {
                 <div class="modal-content" style="max-width:520px;">
                     <div class="modal-header"><h3>${isEdit ? 'تعديل نافذة إعلان' : 'نافذة إعلان جديدة'}</h3><button class="modal-close"><i class="fas fa-times"></i></button></div>
                     <div class="modal-body">
-                        <div class="form-group"><label>الصورة (اختياري — بلا صورة تُعرض بطاقة نصية مدمجة)</label>
+                        <div class="form-group"><label>الشكل</label>
+                            <select class="form-control" id="apShape">
+                                <option value="card" ${(!popup || popup.shape !== 'transparent') ? 'selected' : ''}>بطاقة</option>
+                                <option value="transparent" ${popup?.shape === 'transparent' ? 'selected' : ''}>بلا خلفية</option>
+                            </select>
+                        </div>
+                        <div class="form-group"><label>الصورة (اختياري — بلا صورة تُعرض بطاقة نصية مدمجة. بشكل "بلا خلفية": PNG/WebP شفافة تطفو، JPG معتم يُعرض بزوايا دائرية)</label>
                             ${isEdit && popup.imageUrl ? `<img src="${escapeHtml(popup.imageUrl)}" style="width:72px;height:72px;border-radius:10px;object-fit:cover;display:block;margin-bottom:6px;">` : ''}
                             <input type="file" class="form-control" id="apImage" accept="image/jpeg,image/png,image/gif,image/webp">
+                            <small class="form-text">حجم أقصى 1.5 ميجابايت</small>
+                        </div>
+                        <div class="form-group" id="apVideoGroup" style="${popup?.shape === 'transparent' ? '' : 'display:none;'}">
+                            <label>فيديو شفاف قصير (اختياري — بديل الصورة، بشكل "بلا خلفية" فقط. mp4، نفس تنسيق فيديو الهدايا المكدَّس)</label>
+                            ${isEdit && popup.videoUrl ? `<video src="${escapeHtml(popup.videoUrl)}" muted loop style="width:96px;border-radius:10px;display:block;margin-bottom:6px;"></video>` : ''}
+                            <input type="file" class="form-control" id="apVideo" accept="video/mp4">
+                            <small class="form-text">حجم أقصى 3 ميجابايت، حتى 8 ثوانٍ</small>
                         </div>
                         <div class="form-group"><label>العنوان (اختياري)</label><input type="text" class="form-control" id="apTitle" maxlength="80" value="${escapeHtml(popup?.title || '')}"></div>
                         <div class="form-group"><label>النص (اختياري)</label><textarea class="form-control" id="apText" maxlength="300">${escapeHtml(popup?.text || '')}</textarea></div>
@@ -2081,9 +2094,15 @@ class AdminDashboard {
         const actionTypeSelect = modal.querySelector('#apActionType');
         const targetGroup = modal.querySelector('#apTargetGroup');
         const buttonLabelGroup = modal.querySelector('#apButtonLabelGroup');
+        const shapeSelect = modal.querySelector('#apShape');
+        const videoGroup = modal.querySelector('#apVideoGroup');
         actionTypeSelect.addEventListener('change', () => {
             targetGroup.style.display = ['room', 'profile'].includes(actionTypeSelect.value) ? '' : 'none';
             buttonLabelGroup.style.display = actionTypeSelect.value === 'none' ? 'none' : '';
+            updatePreview();
+        });
+        shapeSelect.addEventListener('change', () => {
+            videoGroup.style.display = shapeSelect.value === 'transparent' ? '' : 'none';
             updatePreview();
         });
 
@@ -2092,11 +2111,19 @@ class AdminDashboard {
         // لا نسخة ثانية من الشكل/الأنماط، فتطابق الحقيقة بكسل واحد رغم أن لوحة التحكم لا تُحمِّل
         // dist/style.css إطلاقاً (الأنماط كلها inline بالدالة المشتركة)
         let imageFile = null;
+        let videoFile = null;
         let previewImageUrl = popup?.imageUrl || '';
+        let previewVideoUrl = popup?.videoUrl || '';
         const updatePreview = () => {
             const slot = modal.querySelector('#apPreviewCard');
             const previewPopup = {
-                imageUrl: previewImageUrl,
+                imageUrl: previewVideoUrl ? '' : previewImageUrl,
+                // ✅ معاينة الأدمن لا ترفع فيديو مرشَّح فعلياً (blob: محلي) — stackedAlphaVideoRenderer
+                // يحتاج رابط Cloudinary حقيقي (crossOrigin='anonymous' يرفض blob: محلياً)؛ المعاينة
+                // بفيديو جديد غير محفوظ تعرض بديل poster فقط (أو النص المدمج بلا أي معاينة فيديو)
+                videoUrl: previewVideoUrl && !previewVideoUrl.startsWith('blob:') ? previewVideoUrl : '',
+                imageIsOpaque: popup?.imageIsOpaque || false,
+                shape: shapeSelect.value,
                 title: modal.querySelector('#apTitle').value,
                 text: modal.querySelector('#apText').value,
                 buttonLabel: modal.querySelector('#apButtonLabel').value || 'اذهب',
@@ -2112,6 +2139,12 @@ class AdminDashboard {
             previewImageUrl = imageFile ? URL.createObjectURL(imageFile) : (popup?.imageUrl || '');
             updatePreview();
         });
+        modal.querySelector('#apVideo').addEventListener('change', (e) => {
+            videoFile = e.target.files[0] || null;
+            if (previewVideoUrl && previewVideoUrl.startsWith('blob:')) URL.revokeObjectURL(previewVideoUrl);
+            previewVideoUrl = videoFile ? URL.createObjectURL(videoFile) : (popup?.videoUrl || '');
+            updatePreview();
+        });
         updatePreview();
 
         modal.querySelector('#saveAnnouncementPopupBtn').addEventListener('click', async () => {
@@ -2124,6 +2157,7 @@ class AdminDashboard {
                 this.showToast('معرّف الهدف مطلوب لهذا النوع من الإجراءات', 'error'); return;
             }
             const basePayload = {
+                shape: shapeSelect.value,
                 title: modal.querySelector('#apTitle').value,
                 text: modal.querySelector('#apText').value,
                 buttonLabel: modal.querySelector('#apButtonLabel').value,
@@ -2135,9 +2169,10 @@ class AdminDashboard {
             };
 
             try {
-                if (imageFile) {
+                if (imageFile || videoFile) {
                     const formData = new FormData();
-                    formData.append('image', imageFile);
+                    if (imageFile) formData.append('image', imageFile);
+                    if (videoFile) formData.append('video', videoFile);
                     formData.append('action', JSON.stringify({ type: actionType, targetId: ['room', 'profile'].includes(actionType) ? targetId : '' }));
                     Object.entries(basePayload).forEach(([k, v]) => formData.append(k, typeof v === 'boolean' ? String(v) : v));
                     if (isEdit) await this.apiUpload('PUT', `/announcement-popups/${popup._id}`, formData);

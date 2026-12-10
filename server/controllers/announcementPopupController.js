@@ -10,7 +10,10 @@ const User = require('../models/User');
 const AdminLog = require('../models/AdminLog');
 const { pickEligiblePopup } = require('../utils/announcementPopupEligibility');
 const { parsePagination } = require('../utils/queryHelpers');
-const { ACTION_TYPES, ACTION_TYPES_REQUIRING_TARGET, AUDIENCE_TYPES, FREQUENCY_TYPES } = require('../models/AnnouncementPopup');
+const { ACTION_TYPES, ACTION_TYPES_REQUIRING_TARGET, AUDIENCE_TYPES, FREQUENCY_TYPES, SHAPE_TYPES } = require('../models/AnnouncementPopup');
+// ✅ feat/popup-transparent-media: سقف الصورة الأدق (1.5MB بالمواصفة) — multer نفسه يسمح
+// بالأعلى بين الصورة/الفيديو (3MB، راجع cloudinary.js) فيُفرَض هذا الحد الأصغر هنا صريحاً
+const ANNOUNCEMENT_IMAGE_MAX_BYTES = 1.5 * 1024 * 1024;
 const { parseDamascusDatetimeLocal } = require('../utils/damascusTime');
 
 // 🛡️ fix/popup-admin-room-dates: input[type=datetime-local] الخام ("2026-12-06T15:00"، بلا Z)
@@ -57,8 +60,9 @@ exports.getEligiblePopup = async (req, res) => {
         res.json({
             success: true,
             popup: {
-                _id: chosen._id, imageUrl: chosen.imageUrl, title: chosen.title, text: chosen.text,
-                buttonLabel: chosen.buttonLabel, action: chosen.action
+                _id: chosen._id, imageUrl: chosen.imageUrl, imageIsOpaque: chosen.imageIsOpaque,
+                shape: chosen.shape, videoUrl: chosen.videoUrl, videoPosterUrl: chosen.videoPosterUrl,
+                title: chosen.title, text: chosen.text, buttonLabel: chosen.buttonLabel, action: chosen.action
             }
         });
     } catch (error) {
@@ -113,6 +117,33 @@ async function validateActionTarget(action) {
     return null;
 }
 
+// 🛡️ feat/popup-transparent-media: نقطة واحدة لتحقّق/رفع وسائط الإعلان (صورة و/أو فيديو) —
+// تُستدعى من الإنشاء والتعديل كلاهما. تعيد رسالة الخطأ الأولى أو null عند النجاح، وتضع نتيجة
+// الرفع (إن وُجدت) بـmedia.image / media.video
+async function validateAndUploadMedia(req, media) {
+    const imageFile = req.files?.image?.[0];
+    const videoFile = req.files?.video?.[0];
+    const { assertRealType, uploadAnnouncementPopupImage, uploadAnnouncementPopupVideo } = require('../utils/cloudinary');
+
+    if (imageFile) {
+        if (imageFile.size > ANNOUNCEMENT_IMAGE_MAX_BYTES) return 'حجم صورة الإعلان يجب ألا يتجاوز 1.5 ميجابايت';
+        let realType;
+        try {
+            realType = assertRealType(imageFile.buffer, ['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+        } catch (typeErr) { return typeErr.message; }
+        const uploaded = await uploadAnnouncementPopupImage(imageFile.buffer);
+        media.image = { url: uploaded.secure_url, isOpaque: realType === 'image/jpeg' };
+    }
+    if (videoFile) {
+        try {
+            assertRealType(videoFile.buffer, ['video/mp4']);
+        } catch (typeErr) { return typeErr.message; }
+        const uploaded = await uploadAnnouncementPopupVideo(videoFile.buffer);
+        media.video = { url: uploaded.secure_url, posterUrl: uploaded.posterUrl || '' };
+    }
+    return null;
+}
+
 function parseActionInput(body) {
     // ✅ multer يُسلِّم كل الحقول غير الملف كسلسلة نصية — يصل action إما ككائن (JSON نصي) أو
     // حقلين مسطَّحين (actionType/actionTargetId)؛ ندعم الصيغتين تحسّباً لصيغة إرسال العميل
@@ -140,16 +171,14 @@ exports.adminListPopups = async (req, res) => {
 
 exports.adminCreatePopup = async (req, res) => {
     try {
-        // ✅ الصورة اختيارية الآن — نافذة نص فقط مسموحة (بطاقة مدمجة بلا صورة بالعميل)
-        let uploaded = null;
-        if (req.file) {
-            const { assertRealType } = require('../utils/cloudinary');
-            try {
-                assertRealType(req.file.buffer, ['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
-            } catch (typeErr) {
-                return res.status(400).json({ success: false, message: typeErr.message });
-            }
+        if (req.body.shape && !SHAPE_TYPES.includes(req.body.shape)) {
+            return res.status(400).json({ success: false, message: 'شكل النافذة غير صالح' });
         }
+
+        // ✅ الصورة/الفيديو اختياريان — نافذة نص فقط مسموحة (بطاقة مدمجة بلا وسائط بالعميل)
+        const media = {};
+        const mediaError = await validateAndUploadMedia(req, media);
+        if (mediaError) return res.status(400).json({ success: false, message: mediaError });
 
         const action = parseActionInput(req.body);
         const actionError = await validateActionTarget(action);
@@ -171,13 +200,12 @@ exports.adminCreatePopup = async (req, res) => {
             return res.status(400).json({ success: false, message: 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية' });
         }
 
-        if (req.file) {
-            const { uploadAnnouncementPopupImage } = require('../utils/cloudinary');
-            uploaded = await uploadAnnouncementPopupImage(req.file.buffer);
-        }
-
         const popup = await AnnouncementPopup.create({
-            imageUrl: uploaded ? uploaded.secure_url : '',
+            imageUrl: media.image ? media.image.url : '',
+            imageIsOpaque: media.image ? media.image.isOpaque : false,
+            shape: req.body.shape || 'card',
+            videoUrl: media.video ? media.video.url : '',
+            videoPosterUrl: media.video ? media.video.posterUrl : '',
             title: (req.body.title || '').trim(),
             text: (req.body.text || '').trim(),
             buttonLabel: (req.body.buttonLabel || '').trim() || 'اذهب',
@@ -207,7 +235,14 @@ exports.adminUpdatePopup = async (req, res) => {
         const popup = await AnnouncementPopup.findById(req.params.popupId);
         if (!popup) return res.status(404).json({ success: false, message: 'نافذة الإعلان غير موجودة' });
 
-        const { assertRealType, uploadAnnouncementPopupImage, deleteFromCloudinary, getPublicIdFromUrl } = require('../utils/cloudinary');
+        if (req.body.shape !== undefined && !SHAPE_TYPES.includes(req.body.shape)) {
+            return res.status(400).json({ success: false, message: 'شكل النافذة غير صالح' });
+        }
+
+        const { deleteFromCloudinary, getPublicIdFromUrl } = require('../utils/cloudinary');
+        const media = {};
+        const mediaError = await validateAndUploadMedia(req, media);
+        if (mediaError) return res.status(400).json({ success: false, message: mediaError });
 
         let action = popup.action;
         if (req.body.action !== undefined || req.body.actionType !== undefined) {
@@ -232,20 +267,19 @@ exports.adminUpdatePopup = async (req, res) => {
             return res.status(400).json({ success: false, message: 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية' });
         }
 
-        let imageUrl = popup.imageUrl;
-        if (req.file) {
-            try {
-                assertRealType(req.file.buffer, ['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
-            } catch (typeErr) {
-                return res.status(400).json({ success: false, message: typeErr.message });
-            }
-            const uploaded = await uploadAnnouncementPopupImage(req.file.buffer);
+        if (media.image) {
             const oldPublicId = getPublicIdFromUrl(popup.imageUrl);
             if (oldPublicId) deleteFromCloudinary(oldPublicId).catch(() => {});
-            imageUrl = uploaded.secure_url;
+            popup.imageUrl = media.image.url;
+            popup.imageIsOpaque = media.image.isOpaque;
         }
-
-        popup.imageUrl = imageUrl;
+        if (media.video) {
+            const oldVideoPublicId = getPublicIdFromUrl(popup.videoUrl);
+            if (oldVideoPublicId) deleteFromCloudinary(oldVideoPublicId, 'video').catch(() => {});
+            popup.videoUrl = media.video.url;
+            popup.videoPosterUrl = media.video.posterUrl;
+        }
+        if (req.body.shape !== undefined) popup.shape = req.body.shape;
         if (req.body.title !== undefined) popup.title = req.body.title.trim();
         if (req.body.text !== undefined) popup.text = req.body.text.trim();
         if (req.body.buttonLabel !== undefined) popup.buttonLabel = req.body.buttonLabel.trim() || 'اذهب';
@@ -279,6 +313,8 @@ exports.adminDeletePopup = async (req, res) => {
         const { deleteFromCloudinary, getPublicIdFromUrl } = require('../utils/cloudinary');
         const publicId = getPublicIdFromUrl(popup.imageUrl);
         if (publicId) deleteFromCloudinary(publicId).catch(() => {});
+        const videoPublicId = getPublicIdFromUrl(popup.videoUrl);
+        if (videoPublicId) deleteFromCloudinary(videoPublicId, 'video').catch(() => {});
 
         // ✅ لا داعي لإبقاء سجلّات "شوهدت" يتيمة لنافذة محذوفة نهائياً — تُنظَّف معها
         await AnnouncementPopupSeen.deleteMany({ popup: popup._id });

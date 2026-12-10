@@ -9570,7 +9570,12 @@ function runAnnouncementPopupAction(action) {
 }
 
 function closeAnnouncementPopup() {
-    document.getElementById('announcement-popup-modal')?.remove();
+    const modal = document.getElementById('announcement-popup-modal');
+    // 🛡️ feat/popup-transparent-media: يوقف فيديو الإعلان الشفاف/WebGL ويحرّر GPU فوراً إن
+    // وُجد (راجع card._apDestroy بـannouncementPopupRender.js) — بلا تأثير على شكل البطاقة
+    // العادي (لا destroy هناك أصلاً)
+    modal?.querySelector('.announcement-popup-card, .announcement-popup-transparent')?._apDestroy?.();
+    modal?.remove();
 }
 
 // ✅ مراجعة PR #175 (جولة 3): بناء البطاقة نفسها انتقل لملف مشترك (راجع
@@ -9586,10 +9591,13 @@ function showAnnouncementPopupModal(popup) {
     const card = window.AnnouncementPopupRender.buildCard(popup, { closable: true });
     modal.appendChild(card);
     document.body.appendChild(modal);
-    modal.addEventListener('click', (e) => { if (e.target === modal) closeAnnouncementPopup(); });
-    card.querySelector('[data-role="announcement-popup-close"]').addEventListener('click', (e) => {
-        e.stopPropagation();
-        closeAnnouncementPopup();
+    // 🛡️ feat/popup-transparent-media: تفويض (delegation) لا ربط مباشر على عنصر زر الإغلاق —
+    // فشل الوسائط بالشكل الشفاف قد يُعيد بناء محتوى البطاقة بالكامل في مكانها (راجع
+    // fillAnnouncementPopupCompactCard) فيصبح أي زر إغلاق سابق مربوط عليه مباشرة عنصراً مُزالاً؛
+    // التفويض على المودال الثابت يعيد الاستعلام عن العنصر الحالي وقت كل نقرة فعلياً
+    modal.addEventListener('click', (e) => {
+        if (e.target.closest('[data-role="announcement-popup-close"]')) { e.stopPropagation(); closeAnnouncementPopup(); return; }
+        if (e.target === modal) closeAnnouncementPopup();
     });
     if (hasAction) {
         card.addEventListener('click', (e) => {
@@ -18444,95 +18452,13 @@ function giftStageOnVideoPreload(item) {
     item._preloadEl = v;
 }
 
-// 🛡️ مراجعة #163 (الجولة 4): "مفتاح اللوما" الحقيقي بـWebGL — قص ألفا فعلي (أسود=شفاف صفر،
-// ساطع=معتم كامل) بدل mix-blend-mode:screen الإضافية التي كانت "تُظهر" أي عنصر واجهة ساطع تحت
-// الفيديو من خلاله (شبحي) بدل أن يُغطّيه — نفس أسلوب التطبيقات الكبرى (Tencent VAP وغيره: فيديو
-// alpha يُرسَم عبر WebGL). الفكرة: قناة سطوع الفيديو نفسها (الخلفية سوداء في كل أصول هدايانا)
-// تُستخدَم كقناة ألفا — smoothstep تمنح حافة ناعمة بدل قص حاد خشن، وstep(0.035,m) يُصفِّر اللون
-// نفسه تحت العتبة (لا "هالة" سوداء شبه شفافة حول الحواف من بقايا لون غير مُصفَّر). premultipliedAlpha
-// صحيح هنا لأن اللون أعلاه مضروب بنفس قناع step مسبقاً (= already premultiplied by definition)
-// 🐛 مراجعة #163 (الجولة 5 — "الهدية تظهر خلف الدردشة"): تحقّق آلي حقيقي (ألفا الكانفاس نفسه +
-// document.elementFromPoint بتبديل pointer-events مؤقتاً، نداء متزامن واحد بلا سباق توقيت) على
-// 166 نقطة معتمة عبر 5 هدايا أثبت لا خلل تكديس — لا نقطة واحدة أعلاها عنصر دردشة؛ الاستثناء
-// الوحيد هو شارة الكومبو #gfx-combo المُصرَّح بها أصلاً (z611 > z605 بالتصميم). preserveDrawingBuffer:true
-// لازمة فقط لقراءة ألفا الكانفاس بعد تقديمه للتحقّق الآلي، لا جزء من أي إصلاح تكديس
-// 🐛 مراجعة #163 (الجولة 6 — "صندوق بخط قص بمنتصف الشاشة"): حافة إطار الفيديو المستطيل نفسها
-// (uv 0..1) قد تكون ساطعة بما يكفي لتُقصّ معتمة (step/smoothstep أعلاه لا يعرفان حدود الإطار،
-// فقط سطوع البكسل) فتظهر كخط مستقيم حاد حيث ينتهي الفيديو فعلياً — ريشة e تُصفِّر الألفا تدريجياً
-// قرب الحواف الأربع (مضروبة بنفس عامل اللون المسبق الضرب) بصرف النظر عن سطوع محتوى تلك البكسلات
-// ✅ feat/gift-alpha-video: ريشة الحواف الأربع مشتركة بين كلا وضعي الشيدر (luma/stacked) — نفس
-// الصيغة بالضبط، تُضرَب بالألفا النهائية أياً كان مصدرها (سطوع اللون أو قناة ألفا صريحة)
-const GFX_EDGE_FEATHER_GLSL = 'float e=smoothstep(0.0,0.08,uv.y)*smoothstep(0.0,0.08,1.0-uv.y)*smoothstep(0.0,0.04,uv.x)*smoothstep(0.0,0.04,1.0-uv.x);';
-// 🐛 feat/gift-alpha-video ("أجزاء داكنة بجسم الهدية تصير ثقوباً"): luma-key يحسب أي بكسل غامق
-// (أجنحة/ظلال التنين ~27% من الجسم) شفافاً خطأً — لا فرق بين "خلفية سوداء" و"تفصيل داكن حقيقي
-// بالتصميم". الحل الصناعي القياسي (نفس أسلوب Tencent VAP): فيديو بقناة ألفا مُكدَّسة رأسياً —
-// النصف العلوي لون حقيقي كاملاً (حتى الأجزاء الداكنة تُرسَم كما هي)، السفلي قناع رمادي صريح
-// (أبيض=معتم، أسود=شفاف) لا علاقة له بسطوع اللون إطلاقاً. راجع videoAlpha بـGift.js/gift:sent
-function gfxLumaKeyFragmentShader() {
-    return 'precision mediump float;varying vec2 uv;uniform sampler2D t;void main(){vec3 c=texture2D(t,uv).rgb;float m=max(c.r,max(c.g,c.b));float a=smoothstep(0.035,0.22,m);' + GFX_EDGE_FEATHER_GLSL + 'a*=e;gl_FragColor=vec4(c*step(0.035,m)*e,a);}';
-}
-function gfxStackedAlphaFragmentShader() {
-    return 'precision mediump float;varying vec2 uv;uniform sampler2D t;void main(){vec3 c=texture2D(t,vec2(uv.x,uv.y*0.5)).rgb;float a=texture2D(t,vec2(uv.x,0.5+uv.y*0.5)).r;' + GFX_EDGE_FEATHER_GLSL + 'a*=e;gl_FragColor=vec4(c*a,a);}';
-}
+// 🛡️ مراجعة #163 (الجولة 4-6) وfeat/gift-alpha-video: تطبيق قص الألفا الفعلي بـWebGL (الشيدر
+// + gfxMakeLumaKeyRenderer) انتقل كاملاً — بلا أي تغيير بالمنطق — لوحدة مشتركة (راجع
+// stackedAlphaVideoRenderer.js لكل التفاصيل والتعليقات الأصلية) يستخدمها أيضاً فيديو نافذة
+// الإعلان الشفاف (feat/popup-transparent-media)؛ هذه الدالة تُبقي نفس الاسم/التوقيع هنا فقط
+// كي لا يتغيّر مُستدعيها أدناه (giftStageOnVideoPlay) إطلاقاً
 function gfxMakeLumaKeyRenderer(video, canvas, onError, mode) {
-    const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: true });
-    if (!gl) return null;
-    const stacked = mode === 'stacked';
-    const vs = 'attribute vec2 p;varying vec2 uv;void main(){uv=vec2((p.x+1.)/2.,1.-(p.y+1.)/2.);gl_Position=vec4(p,0.,1.);}';
-    const fs = stacked ? gfxStackedAlphaFragmentShader() : gfxLumaKeyFragmentShader();
-    const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); return o; };
-    const pr = gl.createProgram();
-    gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
-    gl.linkProgram(pr);
-    gl.useProgram(pr);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(pr, 'p');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
-    [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR));
-    let alive = true;
-    const draw = () => {
-        if (!alive) return;
-        if (video.readyState >= 2) {
-            try {
-                // ✅ feat/gift-alpha-video: بوضع stacked المصدر إطار مكدَّس (لون فوق، ألفا تحت) —
-                // أبعاد الكانفاس الحقيقية (= نسبة أبعاده الظاهرة بالصفحة، عنصر replaced عادي)
-                // نصف ارتفاع الفيديو المصدر فقط، لا الإطار الكامل المكدَّس، وإلا ظهر العنصر بضعف
-                // طوله الحقيقي مع مساحة فارغة (الشيدر يرسم نصفه العلوي فقط بالفعل)
-                const srcH = stacked ? Math.round(video.videoHeight / 2) : video.videoHeight;
-                if (canvas.width !== video.videoWidth || canvas.height !== srcH) { canvas.width = video.videoWidth; canvas.height = srcH; gl.viewport(0, 0, canvas.width, canvas.height); }
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
-                gl.clearColor(0, 0, 0, 0);
-                gl.clear(gl.COLOR_BUFFER_BIT);
-                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            } catch (e) {
-                // 🛡️ احتياط أمان: لو رفض CORS رفع الإطار كنسيج (canvas tainted) لأي سبب — نوقف
-                // الحلقة فوراً وننبّه المستدعي للعودة للفيديو الخام (screen-blend)، لا كسر صامت
-                alive = false;
-                onError && onError(e);
-                return;
-            }
-        }
-        // ✅ يُزامن مع إطار الفيديو الفعلي نفسه (لا كل rAF بصرف النظر عن وصول إطار جديد فعلاً) —
-        // أدق توقيتاً وأخف على المعالج من rAF وحده؛ احتياط rAF فقط للمتصفحات بلا هذي الـAPI
-        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(draw); else requestAnimationFrame(draw);
-    };
-    draw();
-    return {
-        stop() {
-            alive = false;
-            // ✅ تحرير GPU/وحدة فك التشفير فوراً — لا انتظار garbage collection؛ سياق WebGL واحد
-            // فقط بأي لحظة (فيديو هدية واحد يُشغَّل بأي وقت أصلاً، راجع طابور GiftStage)
-            const ext = gl.getExtension('WEBGL_lose_context');
-            if (ext) ext.loseContext();
-        }
-    };
+    return window.StackedAlphaVideoRenderer.createRenderer(video, canvas, onError, mode);
 }
 
 // ✅ مشغّل فيديو مؤثر الهدية — فوق الغرفة عبر #gift-fx-video (عنصر شقيق مستقل مباشرة تحت body
