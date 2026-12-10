@@ -11,7 +11,56 @@
 // بطاقات معلّقة بخيوط) بألوان الحملة (theme.themeColors) — فلا حاجة لحقل "نمط" إضافي بقاعدة
 // البيانات: رمضان/عيد مجرد حملتين بألوانهما الخاصة تمران بنفس مسار "حملة نشطة" هذا
 
-const DCP_COIN_ICON_URL = 'https://res.cloudinary.com/dntlt5xry/image/upload/v1791022522/black_coin_icon.png';
+// 🛡️ مراجعة PR: العملة المركزية CSS/SVG حقيقية (تدرّج + حافة + حلقة داخلية + بريق) لا صورة
+// شبكة مسطّحة — ومعرّفات gradient/mask فريدة لكل نسخة (قد يظهر أكثر من عملة بنفس البطاقة:
+// الشريط المُصغَّر + العرض الكبير معاً) تفادياً لتصادم id بتكرار العنصر بالصفحة
+let dcpCoinUid = 0;
+function dcpCoinIconEl(size) {
+    const uid = `dcpCoin${dcpCoinUid++}`;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<svg viewBox="0 0 64 64" width="${size}" height="${size}" style="display:block">
+  <defs>
+    <radialGradient id="${uid}g" cx="35%" cy="30%" r="75%">
+      <stop offset="0%" stop-color="#fff7cc"/>
+      <stop offset="45%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="29" fill="url(#${uid}g)" stroke="#78350f" stroke-width="3"/>
+  <circle cx="32" cy="32" r="21" fill="none" stroke="#fef3c7" stroke-width="2" opacity=".75"/>
+  <ellipse cx="23" cy="20" rx="9" ry="4.5" fill="#fffbea" opacity=".55" transform="rotate(-25 23 20)"/>
+</svg>`;
+    const svg = wrap.firstElementChild;
+    svg.style.filter = 'drop-shadow(0 0 8px rgba(251,191,36,.6))';
+    return svg;
+}
+
+// 🛡️ مراجعة PR: الهلال SVG واحد عبر <mask> داخلي (دائرة بيضاء ناقص دائرة سوداء) — لا تراكب
+// قرصين معتمين فوق بعضهما (كان يُنتج حافة قرص ظاهرة متى اختلف لون الخلفية الفعلي باللحظة عن
+// primary المسطّح المستخدَم بالقناع القديم)؛ القص يحدث داخل إحداثيات الـSVG نفسها فلا علاقة
+// له بلون خلفية البطاقة إطلاقاً مهما كان لون الحملة
+let dcpMoonUid = 0;
+function dcpCrescentMoonEl(size) {
+    const uid = `dcpMoon${dcpMoonUid++}`;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<svg viewBox="0 0 48 48" width="${size}" height="${size}" style="display:block;overflow:visible">
+  <defs>
+    <linearGradient id="${uid}g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff7c2"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+    <mask id="${uid}m">
+      <rect width="48" height="48" fill="black"/>
+      <circle cx="24" cy="24" r="20" fill="white"/>
+      <circle cx="32" cy="17" r="17" fill="black"/>
+    </mask>
+  </defs>
+  <circle cx="24" cy="24" r="20" fill="url(#${uid}g)" mask="url(#${uid}m)"/>
+</svg>`;
+    const svg = wrap.firstElementChild;
+    svg.style.filter = 'drop-shadow(0 0 10px #fde68a)';
+    return svg;
+}
 
 // ✅ يُحقَن مرة واحدة فقط بكل صفحة (app.js أو admin.js) — @keyframes الحقيقية وتأثير :active
 // على الزر لا يمكن كتابتها كـstyle مباشر على العنصر، فهذي الورقة الصغيرة الوحيدة المطلوبة؛
@@ -56,6 +105,17 @@ function dcpFallbackGiftIcon(big) {
     return i;
 }
 
+// 🛡️ مراجعة PR: "+60"/"+150" كانت تُعرَض معكوسة "60+"/"150+" — الاتجاه المحيط بالبطاقة RTL
+// وعلامة + محايدة الاتجاه (bidi) تنقلب مع رقم بجانبها عربياً؛ bdi dir=ltr يعزل الرقم+العلامة
+// كوحدة اتجاه ثابتة بصرف النظر عن السياق المحيط
+function dcpBdiNum(text, style) {
+    const b = document.createElement('bdi');
+    b.dir = 'ltr';
+    b.textContent = text;
+    if (style) Object.assign(b.style, style);
+    return b;
+}
+
 // ✅ طلب صريح: أيقونة المكافأة حسب نوعها — XP رمز ⚡، الكوينز أيقونة الكوينز نفسها المستخدَمة
 // بكل مكان آخر بالتطبيق (لا fontawesome عام)، التجميليات صورتها المصغَّرة الحقيقية (reward.
 // cosmeticThumbUrl يُجهَّزه الخادم/معاينة الأدمن سلفاً) مع احتياط أيقونة هدية عامة لو فشل التحميل
@@ -71,20 +131,11 @@ function dcpBigRewardVisual(reward, big) {
         const icon = document.createElement('span');
         icon.textContent = '⚡';
         Object.assign(icon.style, { fontSize: big ? '52px' : '18px', lineHeight: '1', filter: 'drop-shadow(0 0 10px rgba(251,191,36,.7))' });
-        const num = document.createElement('b');
-        num.textContent = `+${(reward.xpAmount || 0).toLocaleString('en-US')}`;
-        Object.assign(num.style, numStyle);
+        const num = dcpBdiNum(`+${(reward.xpAmount || 0).toLocaleString('en-US')}`, numStyle);
         wrap.append(icon, num);
     } else if (reward.type === 'coins') {
-        const icon = document.createElement('img');
-        icon.src = DCP_COIN_ICON_URL;
-        icon.alt = '';
-        icon.loading = 'lazy';
-        icon.decoding = 'async';
-        Object.assign(icon.style, { width: big ? '52px' : '18px', height: big ? '52px' : '18px', filter: 'drop-shadow(0 0 8px rgba(251,191,36,.6))' });
-        const num = document.createElement('b');
-        num.textContent = `+${(reward.coinsAmount || 0).toLocaleString('en-US')}`;
-        Object.assign(num.style, numStyle);
+        const icon = dcpCoinIconEl(big ? 52 : 18);
+        const num = dcpBdiNum(`+${(reward.coinsAmount || 0).toLocaleString('en-US')}`, numStyle);
         wrap.append(icon, num);
     } else if (reward.type === 'cosmetic') {
         const typeLabel = reward.cosmeticType === 'frame' ? 'إطار' : (reward.cosmeticType === 'entrance' ? 'دخولية' : 'فقاعة');
@@ -111,15 +162,34 @@ function dcpBigRewardVisual(reward, big) {
     return wrap;
 }
 
-// ✅ شريط/علاقات الأيام المُصغَّر — رمز واحد فقط لكل خانة (لا نص كامل كالمعاينة الكبيرة)،
-// اليوم السابع هدية 🎁 دوماً بصرف النظر عن نوع مكافأته الفعلية (طلب صريح)
-function dcpCompactGlyph(d) {
-    if (d.day === 7) return '🎁';
-    const r = d.reward;
-    if (!r) return '';
-    if (r.type === 'xp') return '⚡';
-    if (r.type === 'coins') return '🪙';
-    return '★';
+// 🛡️ مراجعة PR: رمز الشريط/العلاقات المُصغَّر يعكس نوع مكافأة اليوم الحقيقي دوماً — لا رمز
+// هدية 🎁 ثابت لليوم السابع (كان يناقض مكافأته الفعلية لو كانت كوينز)، ولا نجمة ★ غامضة
+// للتجميليات؛ نفس أيقونة dcpBigRewardVisual بالضبط بحجم مصغَّر (⚡/عملة SVG/صورة التجميلي
+// الحقيقية + احتياط هدية عامة عند الفشل)
+function dcpRewardGlyphEl(reward, size) {
+    const wrap = document.createElement('span');
+    Object.assign(wrap.style, { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: `${size}px`, height: `${size}px` });
+    if (!reward) return wrap;
+    if (reward.type === 'xp') {
+        wrap.textContent = '⚡';
+        Object.assign(wrap.style, { fontSize: `${size}px`, lineHeight: '1' });
+    } else if (reward.type === 'coins') {
+        wrap.appendChild(dcpCoinIconEl(size));
+    } else if (reward.type === 'cosmetic') {
+        if (reward.cosmeticThumbUrl) {
+            const img = document.createElement('img');
+            img.src = reward.cosmeticThumbUrl;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'contain', borderRadius: '4px' });
+            img.addEventListener('error', () => { img.replaceWith(dcpFallbackGiftIcon(false)); }, { once: true });
+            wrap.appendChild(img);
+        } else {
+            wrap.appendChild(dcpFallbackGiftIcon(false));
+        }
+    }
+    return wrap;
 }
 
 function dcpRewardTextShort(reward) {
@@ -213,6 +283,7 @@ function dcpBuildSpotlight(card, data, opts) {
     });
 
     const bigVisual = dcpBigRewardVisual(todayDay && todayDay.reward, true);
+    bigVisual.setAttribute('data-role', 'dcp-today-visual');
     Object.assign(bigVisual.style, { position: 'absolute', inset: '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' });
     if (animOK) dcpAnimate(bigVisual, 'dcpBob 2.6s ease-in-out infinite');
     burst.appendChild(bigVisual);
@@ -247,9 +318,9 @@ function dcpBuildSpotlight(card, data, opts) {
         n.style.fontSize = '11px';
         n.style.color = d.isToday ? '#fff' : 'inherit';
         const g = document.createElement('span');
-        g.textContent = d.claimed ? '✓' : dcpCompactGlyph(d);
         g.style.fontSize = '11px';
-        if (d.claimed) g.style.color = '#34d399';
+        if (d.claimed) { g.textContent = '✓'; g.style.color = '#34d399'; }
+        else g.appendChild(dcpRewardGlyphEl(d.reward, 13));
         cell.append(n, g);
         strip.appendChild(cell);
     });
@@ -287,18 +358,9 @@ function dcpBuildDome(card, data, opts, theme) {
         card.appendChild(closeBtn);
     }
 
-    // قمر (قرص ذهبي + قناع بلون القبّة الداكن يقضم جزءاً منه فيُنتج هلالاً تقريبياً — بلا
-    // أي عنصر زائف (::before/::after) كي تبقى الأنماط inline بالكامل)
     const moonWrap = document.createElement('div');
     Object.assign(moonWrap.style, { position: 'absolute', top: '16px', left: '50%', marginLeft: '-24px', width: '48px', height: '48px', zIndex: '0' });
-    const moonBase = document.createElement('div');
-    Object.assign(moonBase.style, {
-        position: 'absolute', inset: '0', borderRadius: '50%', background: 'linear-gradient(#fff7c2,#fde68a)',
-        filter: 'drop-shadow(0 0 10px #fde68a)'
-    });
-    const moonMask = document.createElement('div');
-    Object.assign(moonMask.style, { position: 'absolute', top: '-5px', left: '-15px', width: '48px', height: '48px', borderRadius: '50%', background: primary });
-    moonWrap.append(moonBase, moonMask);
+    moonWrap.appendChild(dcpCrescentMoonEl(48));
     arch.appendChild(moonWrap);
 
     DCP_DOME_STAR_POS.forEach(([top, leftPct], i) => {
@@ -323,19 +385,20 @@ function dcpBuildDome(card, data, opts, theme) {
 
     const row = document.createElement('div');
     Object.assign(row.style, { display: 'flex', gap: '3px', justifyContent: 'center', flexWrap: 'nowrap', position: 'relative', zIndex: '1', marginBottom: '2px' });
-    (data.cycle || []).forEach((d, i) => {
+    (data.cycle || []).forEach((d) => {
         const tag = document.createElement('div');
         Object.assign(tag.style, { position: 'relative', width: d.day === 7 ? '38px' : '32px', paddingTop: '22px', transformOrigin: '50% 0' });
-        if (animOK) {
-            dcpAnimate(tag, 'dcpSway 3s ease-in-out infinite');
-            tag.style.animationDelay = `${-(i % 3) * 1}s`;
-        }
+        // 🛡️ مراجعة PR: بلا animation-delay متفاوت — كل العلاقات تتأرجح معاً بنفس الطور تماماً
+        // فتبقى المسافات متساوية بصرياً بأي لحظة ثابتة (لقطة شاشة)؛ الدوران حول '50% 0' (أعلى
+        // العنصر نفسه، حيث يلتصق الخيط) محض transform لا يغيّر تخطيط تدفّق flex إطلاقاً
+        if (animOK) dcpAnimate(tag, 'dcpSway 3s ease-in-out infinite');
 
         const string = document.createElement('span');
         Object.assign(string.style, { position: 'absolute', top: '0', left: '50%', width: '1px', height: '22px', background: `${secondary}99` });
         tag.appendChild(string);
 
         const cardPill = document.createElement('div');
+        if (d.isToday) cardPill.setAttribute('data-role', 'dcp-today-visual');
         const pillBase = { borderRadius: '8px 8px 14px 14px', padding: '5px 2px 6px', fontSize: '9px', color: '#e5e7eb', border: '1.5px solid rgba(255,255,255,.25)', background: 'rgba(255,255,255,.08)' };
         if (d.claimed) Object.assign(pillBase, { background: 'rgba(52,211,153,.22)', borderColor: '#34d399', color: '#a7f3d0' });
         else if (d.isToday) Object.assign(pillBase, { background: `linear-gradient(#fde68a, ${secondary})`, borderColor: '#fff7c2', color: '#3b1d00', boxShadow: `0 0 14px ${secondary}99` });
@@ -343,8 +406,9 @@ function dcpBuildDome(card, data, opts, theme) {
         const n = document.createElement('div');
         n.textContent = `يوم ${d.day}`;
         const g = document.createElement('b');
-        g.textContent = d.claimed ? '✓' : dcpCompactGlyph(d);
         Object.assign(g.style, { display: 'block', fontSize: '13px', marginTop: '2px', color: d.isToday ? '#3b1d00' : '#fff' });
+        if (d.claimed) g.textContent = '✓';
+        else g.appendChild(dcpRewardGlyphEl(d.reward, 14));
         cardPill.append(n, g);
         tag.appendChild(cardPill);
         row.appendChild(tag);
@@ -376,6 +440,37 @@ function buildDailyCheckinPopupCard(data, opts) {
     return card;
 }
 
+// 🛡️ مراجعة PR: "لحظة نجاح" قصيرة (~600ms) بعد الاستلام الحقيقي — الجائزة تكبر وتطير للأعلى
+// وتتلاشى، وزر الاستلام يتلاشى معها، قبل أن يُغلِق المستدعي (app.js) النافذة ويُظهر توست
+// "حصلت على …"؛ لا تبقى البطاقة أبداً مفتوحة بزر "استلم الآن" معتماً كحالة استقرار نهائية.
+// العنصر الهدف [data-role=dcp-today-visual] (الجائزة الكبيرة بتصميم الواجهة، أو بطاقة اليوم
+// المعلّقة بتصميم القبّة) يُحدَّد وقت البناء؛ عند تعطيل الحركة (تفضيل تقليل الحركة/جهاز ضعيف)
+// تُحسَم اللحظة فوراً تقريباً (بلا حركة) لكن بنفس تسلسل الإغلاق+التوست
+function dcpPlayClaimSuccess(card) {
+    return new Promise((resolve) => {
+        const DURATION = 600;
+        const animOK = dcpAnimOK();
+        const target = card.querySelector('[data-role="dcp-today-visual"]');
+        const btn = card.querySelector('.dcp-claim-btn');
+        if (animOK && target) {
+            target.style.transition = `transform ${DURATION}ms ease, opacity ${DURATION}ms ease`;
+            target.style.transform = 'scale(1.3) translateY(-46px)';
+            target.style.opacity = '0';
+        }
+        if (btn) {
+            btn.disabled = true;
+            btn.style.cursor = 'default';
+            btn.style.transition = 'opacity .25s ease';
+            btn.style.opacity = '0';
+        }
+        setTimeout(resolve, animOK && target ? DURATION : 120);
+    });
+}
+
 if (typeof window !== 'undefined') {
-    window.DailyCheckinPopupRender = { buildCard: buildDailyCheckinPopupCard };
+    window.DailyCheckinPopupRender = {
+        buildCard: buildDailyCheckinPopupCard,
+        playClaimSuccess: dcpPlayClaimSuccess,
+        rewardTextShort: dcpRewardTextShort
+    };
 }
