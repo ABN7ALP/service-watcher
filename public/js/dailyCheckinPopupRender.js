@@ -125,7 +125,11 @@ function dcpBigRewardVisual(reward, big) {
     Object.assign(wrap.style, { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: big ? '4px' : '1px', position: 'relative', zIndex: '1' });
     if (!reward) return wrap;
 
-    const numStyle = { font: `900 ${big ? '30px' : '12px'} inherit`, color: '#fde68a', textShadow: big ? '0 2px 0 #92400e, 0 0 16px rgba(251,191,36,.6)' : 'none', lineHeight: '1.1' };
+    // 🛡️ متابعة PR: `font:'900 Npx inherit'` شورت-هاند غير صالح فعلياً — يمزج قيَماً صريحة
+    // (الوزن/الحجم) بالكلمة المحجوزة inherit كعائلة خط، فيُسقِط المتصفح الخاصية بالكامل بصمت
+    // (fontWeight يبقى الوزن الافتراضي)؛ كان يمر دون أن يظهر متى كان العنصر <b> (عريض افتراضياً
+    // بصرف النظر) — ظهر لأول مرة حين صار bdi (لا وزن افتراضي). خصائص صريحة منفصلة بدل الشورت-هاند
+    const numStyle = { fontWeight: '900', fontSize: big ? '30px' : '12px', fontFamily: 'inherit', color: '#fde68a', textShadow: big ? '0 2px 0 #92400e, 0 0 16px rgba(251,191,36,.6)' : 'none', lineHeight: '1.1' };
 
     if (reward.type === 'xp') {
         const icon = document.createElement('span');
