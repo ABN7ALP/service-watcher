@@ -8,6 +8,12 @@ const os = require('os');
 const sharp = require('sharp');
 const { execFile } = require('child_process');
 
+// ✅ طلب صريح (مراجعة PR #185): Railway/nixpacks لا يضمن وجود ffmpeg/ffprobe كبرنامج نظام —
+// ffmpeg-static/ffprobe-static (dependencies حقيقية بـpackage.json، لا devDependencies) تُنزِّل
+// ثنائياً مستقلاً عن المنصّة وقت npm install فتعمل بأي بيئة نشر بلا اعتماد على حزمة نظام خارجية
+const FFMPEG_PATH = require('ffmpeg-static') || 'ffmpeg';
+const FFPROBE_PATH = require('ffprobe-static').path || 'ffprobe';
+
 // 1. إعداد Cloudinary باستخدام متغيرات البيئة
 cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -243,6 +249,11 @@ const uploadAnnouncementPopupImage = (fileBuffer) => {
     });
 };
 
+const smoothstep = (edge0, edge1, x) => {
+    const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+};
+
 const execFileP = (cmd, args) => new Promise((resolve, reject) => {
     execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout) => {
         if (error) reject(error);
@@ -263,13 +274,13 @@ async function generateStackedAlphaPoster(fileBuffer) {
         const framePath = path.join(tempDir, 'frame.png');
         fs.writeFileSync(srcPath, fileBuffer);
 
-        const durationOut = await execFileP('ffprobe', [
+        const durationOut = await execFileP(FFPROBE_PATH, [
             '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', srcPath
         ]);
         const duration = parseFloat(String(durationOut).trim()) || 0;
         const timestamp = duration > 0.2 ? duration / 2 : 0;
 
-        await execFileP('ffmpeg', [
+        await execFileP(FFMPEG_PATH, [
             '-ss', String(timestamp), '-i', srcPath, '-frames:v', '1', '-f', 'image2', '-y', framePath
         ]);
 
@@ -278,14 +289,20 @@ async function generateStackedAlphaPoster(fileBuffer) {
         const topHeight = Math.floor(height / 2);
         const rgba = Buffer.alloc(width * topHeight * 4);
         for (let y = 0; y < topHeight; y++) {
+            // ⚠️ نفس GFX_EDGE_FEATHER_GLSL بـstackedAlphaVideoRenderer.js بالضبط (نفس smoothstep
+            // بنفس الحواف) كي يتطابق الـposter الثابت مع إطار الفيديو الحقيقي المرسوم بـWebGL حرفياً
+            const ny = (y + 0.5) / topHeight;
+            const featherY = smoothstep(0, 0.08, ny) * smoothstep(0, 0.08, 1 - ny);
             for (let x = 0; x < width; x++) {
+                const nx = (x + 0.5) / width;
+                const featherX = smoothstep(0, 0.04, nx) * smoothstep(0, 0.04, 1 - nx);
                 const topIdx = (y * width + x) * channels;
                 const bottomIdx = ((y + topHeight) * width + x) * channels;
                 const outIdx = (y * width + x) * 4;
                 rgba[outIdx] = data[topIdx];
                 rgba[outIdx + 1] = data[topIdx + 1];
                 rgba[outIdx + 2] = data[topIdx + 2];
-                rgba[outIdx + 3] = data[bottomIdx]; // قناة R من النصف السفلي = الألفا
+                rgba[outIdx + 3] = Math.round(data[bottomIdx] * featherY * featherX); // قناة R من النصف السفلي = الألفا
             }
         }
         const posterBuffer = await sharp(rgba, { raw: { width, height: topHeight, channels: 4 } }).png().toBuffer();
@@ -318,8 +335,9 @@ const uploadAnnouncementPopupVideo = async (fileBuffer) => {
     try {
         const poster = await generateStackedAlphaPoster(fileBuffer);
         posterUrl = poster.secure_url || '';
+        console.log('[announcement-popup] poster شفاف وُلِّد بنجاح:', posterUrl);
     } catch (err) {
-        console.warn('تعذّر توليد poster شفاف لفيديو نافذة الإعلان (غير حرج):', err.message);
+        console.warn('[announcement-popup] تعذّر توليد poster شفاف (غير حرج — الفيديو رُفع، lite mode سيتراجع للبطاقة النصية):', err.message);
     }
 
     return { ...uploaded, posterUrl };

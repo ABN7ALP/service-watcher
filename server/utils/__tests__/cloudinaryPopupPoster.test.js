@@ -50,8 +50,12 @@ describe('generateStackedAlphaPoster — poster شفاف حقيقي من فيد�
         const { data, info } = await sharp(uploadedBuffer).raw().toBuffer({ resolveWithObject: true });
         expect(info.channels).toBe(4);
 
-        const leftAlpha = data[(info.width / 4) * 4 + 3];
-        const rightAlpha = data[(info.width * 3 / 4) * 4 + 3];
+        // ⚠️ يأخذ عيّنة من منتصف الارتفاع (لا الحافة) كي لا يتداخل مع edge feather المتعمَّد
+        // (GFX_EDGE_FEATHER_GLSL — نفس stackedAlphaVideoRenderer.js) الذي يُطفئ الألفا قرب حواف الإطار
+        const midRow = Math.floor(info.height / 2);
+        const rowOffset = midRow * info.width * 4;
+        const leftAlpha = data[rowOffset + Math.floor(info.width / 4) * 4 + 3];
+        const rightAlpha = data[rowOffset + Math.floor(info.width * 3 / 4) * 4 + 3];
         // النصف السفلي الأيسر أبيض (ألفا عالية)، الأيمن أسود (ألفا منخفضة) — تفاوت حقيقي
         expect(leftAlpha).toBeGreaterThan(200);
         expect(rightAlpha).toBeLessThan(55);
