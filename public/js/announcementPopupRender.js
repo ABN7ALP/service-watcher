@@ -223,7 +223,10 @@ function buildPopupVideoMedia(popup) {
     const webglOK = !!(window.StackedAlphaVideoRenderer && window.StackedAlphaVideoRenderer.isSupported());
     if (!webglOK || announcementPopupLiteMode()) {
         if (popup.videoPosterUrl) wrap.appendChild(apPosterImageEl(popup.videoPosterUrl));
-        return { el: wrap, destroy: () => {}, usedFallback: !popup.videoPosterUrl };
+        // 🐛 مؤجَّل لدَفعة مجهرية (microtask): المستدعي يُركِّب مستمع 'ap-media-dead' على wrap
+        // بعد نهاية هذا الاستدعاء مباشرة بنفس الدَفعة المتزامنة — إرسال الحدث فوراً هنا سيفوت قبل تركيب المستمع
+        else queueMicrotask(() => wrap.dispatchEvent(new CustomEvent('ap-media-dead')));
+        return { el: wrap, destroy: () => {} };
     }
 
     const canvas = document.createElement('canvas');

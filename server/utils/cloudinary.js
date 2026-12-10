@@ -3,6 +3,10 @@
 const cloudinary = require('cloudinary').v2;
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const sharp = require('sharp');
+const { execFile } = require('child_process');
 
 // 1. إعداد Cloudinary باستخدام متغيرات البيئة
 cloudinary.config({
@@ -239,23 +243,86 @@ const uploadAnnouncementPopupImage = (fileBuffer) => {
     });
 };
 
-// ✅ feat/popup-transparent-media: رفع فيديو نافذة الإعلان الشفاف — نفس نمط uploadGiftVideo
-// بالضبط؛ eager لإطار poster (jpg) يُولَّد فوراً وقت الرفع (لا طلب لاحق) — يُعرَض بديلاً عن
-// الفيديو تلقائياً حين لا يدعم المتصفح WebGL أو بوضع الأجهزة الضعيفة (راجع buildPopupVideoMedia)
-const uploadAnnouncementPopupVideo = (fileBuffer) => {
-    return new Promise((resolve, reject) => {
-        const uploadStream = cloudinary.uploader.upload_stream(
-            {
-                folder: 'announcement_popup_videos', resource_type: 'video',
-                eager: [{ format: 'jpg', resource_type: 'video' }], eager_async: false
-            },
-            (error, result) => {
-                if (error) reject(error);
-                else resolve(result);
+const execFileP = (cmd, args) => new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+    });
+});
+
+// ✅ طلب صريح (مراجعة PR #185): poster الفيديو كان يُولَّد بـeager Cloudinary خام (jpg لإطار غير
+// مُفكوك الترميز من فيديو الألفا المكدَّس) فيظهر صندوقاً أسود معتماً بوضع lite/no-WebGL. هذه
+// الدالة تستخرج إطاراً فعلياً عبر ffmpeg/ffprobe، تفكّه بنفس تقسيم stackedAlphaVideoRenderer.js
+// (نصف علوي = لون، نصف سفلي = قناة ألفا من قناة R) عبر sharp، وترفع PNG شفاف حقيقي. أي فشل في
+// أي خطوة يُبتلَع (poster بديل غير ضروري لإتمام رفع الفيديو) فيُترَك videoPosterUrl فارغاً، والعميل
+// يتراجع تلقائياً للبطاقة النصية المصغَّرة بدل عرض صندوق أسود (راجع buildPopupVideoMedia)
+async function generateStackedAlphaPoster(fileBuffer) {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'popup-poster-'));
+    try {
+        const srcPath = path.join(tempDir, 'source.mp4');
+        const framePath = path.join(tempDir, 'frame.png');
+        fs.writeFileSync(srcPath, fileBuffer);
+
+        const durationOut = await execFileP('ffprobe', [
+            '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', srcPath
+        ]);
+        const duration = parseFloat(String(durationOut).trim()) || 0;
+        const timestamp = duration > 0.2 ? duration / 2 : 0;
+
+        await execFileP('ffmpeg', [
+            '-ss', String(timestamp), '-i', srcPath, '-frames:v', '1', '-f', 'image2', '-y', framePath
+        ]);
+
+        const { data, info } = await sharp(framePath).raw().toBuffer({ resolveWithObject: true });
+        const { width, height, channels } = info;
+        const topHeight = Math.floor(height / 2);
+        const rgba = Buffer.alloc(width * topHeight * 4);
+        for (let y = 0; y < topHeight; y++) {
+            for (let x = 0; x < width; x++) {
+                const topIdx = (y * width + x) * channels;
+                const bottomIdx = ((y + topHeight) * width + x) * channels;
+                const outIdx = (y * width + x) * 4;
+                rgba[outIdx] = data[topIdx];
+                rgba[outIdx + 1] = data[topIdx + 1];
+                rgba[outIdx + 2] = data[topIdx + 2];
+                rgba[outIdx + 3] = data[bottomIdx]; // قناة R من النصف السفلي = الألفا
             }
+        }
+        const posterBuffer = await sharp(rgba, { raw: { width, height: topHeight, channels: 4 } }).png().toBuffer();
+
+        return await new Promise((resolve, reject) => {
+            const uploadStream = cloudinary.uploader.upload_stream(
+                { folder: 'announcement_popup_video_posters', resource_type: 'image' },
+                (error, result) => (error ? reject(error) : resolve(result))
+            );
+            uploadStream.end(posterBuffer);
+        });
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+}
+
+// ✅ feat/popup-transparent-media: رفع فيديو نافذة الإعلان الشفاف — نفس نمط uploadGiftVideo
+// بالضبط، بالإضافة لتوليد poster شفاف حقيقي (راجع generateStackedAlphaPoster أعلاه). فشل توليد
+// الـposter لا يُفشِل رفع الفيديو نفسه — posterUrl يُترَك فارغاً فقط
+const uploadAnnouncementPopupVideo = async (fileBuffer) => {
+    const uploaded = await new Promise((resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+            { folder: 'announcement_popup_videos', resource_type: 'video' },
+            (error, result) => (error ? reject(error) : resolve(result))
         );
         uploadStream.end(fileBuffer);
     });
+
+    let posterUrl = '';
+    try {
+        const poster = await generateStackedAlphaPoster(fileBuffer);
+        posterUrl = poster.secure_url || '';
+    } catch (err) {
+        console.warn('تعذّر توليد poster شفاف لفيديو نافذة الإعلان (غير حرج):', err.message);
+    }
+
+    return { ...uploaded, posterUrl };
 };
 
 // 6. Multer للدردشات
@@ -587,6 +654,7 @@ module.exports = {
     announcementPopupUpload,      // لوسائط نافذة الإعلان المنبثقة (middleware — لوحة التحكم)
     uploadAnnouncementPopupImage, // دالة رفع صورة نافذة الإعلان
     uploadAnnouncementPopupVideo, // دالة رفع فيديو نافذة الإعلان الشفاف + poster
+    generateStackedAlphaPoster, // دالة توليد poster شفاف من فيديو ألفا مكدَّس (للاختبار المباشر)
     chatUpload,               // للدردشات (middleware)
     uploadChatImage,          // دالة رفع صور الدردشة
     uploadChatVoice,          // دالة رفع صوت الدردشة

@@ -139,7 +139,7 @@ async function validateAndUploadMedia(req, media) {
             assertRealType(videoFile.buffer, ['video/mp4']);
         } catch (typeErr) { return typeErr.message; }
         const uploaded = await uploadAnnouncementPopupVideo(videoFile.buffer);
-        media.video = { url: uploaded.secure_url, posterUrl: uploaded.eager?.[0]?.secure_url || '' };
+        media.video = { url: uploaded.secure_url, posterUrl: uploaded.posterUrl || '' };
     }
     return null;
 }

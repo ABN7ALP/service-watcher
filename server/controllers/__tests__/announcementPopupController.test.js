@@ -454,13 +454,13 @@ describe('adminCreatePopup — شكل بلا خلفية + وسائط (صورة/�
         expect(uploadSpy).not.toHaveBeenCalled();
     });
 
-    test('فيديو mp4 صالح: يُرفَع، imageIsOpaque لا يتأثر، videoUrl/videoPosterUrl من eager', async () => {
+    test('فيديو mp4 صالح: يُرفَع، imageIsOpaque لا يتأثر، videoUrl/videoPosterUrl من posterUrl', async () => {
         const AdminLog = require('../../models/AdminLog');
         jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
         const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p1', title: '', audience: 'all' });
         jest.spyOn(cloudinaryUtils, 'uploadAnnouncementPopupVideo').mockResolvedValue({
             secure_url: 'https://res.cloudinary.com/x/video/upload/v1/clip.mp4',
-            eager: [{ secure_url: 'https://res.cloudinary.com/x/video/upload/v1/clip.jpg' }]
+            posterUrl: 'https://res.cloudinary.com/x/image/upload/v1/clip-poster.png'
         });
         // توقيع mp4 حقيقي (ftyp عند الإزاحة 4) — نفس detectRealFileType بـcloudinary.js
         const mp4Buffer = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftyp'), Buffer.alloc(16)]);
@@ -474,8 +474,32 @@ describe('adminCreatePopup — شكل بلا خلفية + وسائط (صورة/�
         expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
             shape: 'transparent',
             videoUrl: 'https://res.cloudinary.com/x/video/upload/v1/clip.mp4',
-            videoPosterUrl: 'https://res.cloudinary.com/x/video/upload/v1/clip.jpg',
+            videoPosterUrl: 'https://res.cloudinary.com/x/image/upload/v1/clip-poster.png',
             imageIsOpaque: false
+        }));
+    });
+
+    // 🛡️ العمود الفقري للإصلاح: فشل توليد poster شفاف (ffmpeg/sharp) لا يجب أبداً أن يُفشِل رفع
+    // الفيديو نفسه — videoPosterUrl يُترَك فارغاً فقط، والعميل يتراجع للبطاقة النصية (لا صندوق أسود)
+    test('فشل توليد poster (posterUrl فارغ من uploadAnnouncementPopupVideo): الفيديو يُرفَع بنجاح، videoPosterUrl فارغ', async () => {
+        const AdminLog = require('../../models/AdminLog');
+        jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+        const createSpy = jest.spyOn(AnnouncementPopup, 'create').mockResolvedValue({ _id: 'p2', title: '', audience: 'all' });
+        jest.spyOn(cloudinaryUtils, 'uploadAnnouncementPopupVideo').mockResolvedValue({
+            secure_url: 'https://res.cloudinary.com/x/video/upload/v1/clip2.mp4',
+            posterUrl: ''
+        });
+        const mp4Buffer = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftyp'), Buffer.alloc(16)]);
+        const { req, res } = makeReqRes(
+            { shape: 'transparent', action: { type: 'none' }, from: '2026-01-01', to: '2026-12-31' },
+            { video: [{ buffer: mp4Buffer, size: mp4Buffer.length }] }
+        );
+        await announcementPopupController.adminCreatePopup(req, res);
+
+        expect(res.status).not.toHaveBeenCalledWith(400);
+        expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+            videoUrl: 'https://res.cloudinary.com/x/video/upload/v1/clip2.mp4',
+            videoPosterUrl: ''
         }));
     });
 
