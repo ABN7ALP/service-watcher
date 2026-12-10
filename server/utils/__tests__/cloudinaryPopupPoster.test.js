@@ -6,6 +6,9 @@ const sharp = require('sharp');
 
 const cloudinaryUtils = require('../cloudinary');
 
+// 🛡️ لا يوجد ffmpeg على النظام في production — نفس ffmpeg-static الذي تستخدمه cloudinary.js
+const FFMPEG_PATH = require('ffmpeg-static') || 'ffmpeg';
+
 // 🛡️ "How I tried to break this" (poster شفاف): يبني فيديو ألفا مكدَّس تخليقياً حقيقياً (ffmpeg
 // lavfi — نصف علوي أحمر، نصف سفلي نصفه أبيض (ألفا عالية) ونصفه أسود (ألفا منخفضة)) ويشغِّل أنبوب
 // الاستخراج/التفكيك/التركيب الفعلي (لا mock لـffmpeg/sharp) للتحقق أن الناتج PNG شفافية حقيقية
@@ -13,7 +16,7 @@ const cloudinaryUtils = require('../cloudinary');
 function buildSyntheticStackedAlphaMp4() {
     return new Promise((resolve, reject) => {
         const outPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-poster-test-')), 'src.mp4');
-        execFile('ffmpeg', [
+        execFile(FFMPEG_PATH, [
             '-f', 'lavfi', '-i', 'color=c=red:s=100x50:d=1',
             '-f', 'lavfi', '-i', 'color=c=white:s=50x50:d=1',
             '-f', 'lavfi', '-i', 'color=c=black:s=50x50:d=1',
