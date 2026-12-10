@@ -457,13 +457,13 @@ describe('GiftLog — سلامة سجل المُستلِم عند "انهيار"
         let reserved;
         await session.withTransaction(async () => {
             reserved = await reserveGiftCombo({
-                session, senderId: 's1', giftId: 'g1', quantity: 6, taps: 1, recipientIds: ['r1'], roomId: null
+                session, senderId: 's1', giftId: 'g1', quantity: 10, taps: 1, recipientIds: ['r1'], roomId: null
             });
         });
 
-        expect(sender.coins).toBe(5000 - 50 * 6);
+        expect(sender.coins).toBe(5000 - 50 * 10);
         expect(db.giftLogs).toHaveLength(1);
-        expect(db.giftLogs[0]).toMatchObject({ sender: 's1', receiver: 'r1', gift: 'g1', unitPrice: 50, totalPrice: 300, quantity: 6 });
-        expect(reserved.totalCost).toBe(300);
+        expect(db.giftLogs[0]).toMatchObject({ sender: 's1', receiver: 'r1', gift: 'g1', unitPrice: 50, totalPrice: 500, quantity: 10 });
+        expect(reserved.totalCost).toBe(500);
     });
 });

@@ -32,7 +32,7 @@ async function runCleanup({ dryRun = true } = {}) {
 
 const IMAGE_URL_CLEANUP_OFF_MESSAGE = 'Image URL cleanup not run. Set IMAGE_URL_CLEANUP=dry to preview or =apply to run.';
 
-// ✅ تُستدعى من server.js بالتوازي مع FOLLOW_MIGRATION — معلوماتية باللوغ فقط، لا تتحكّم
+// ✅ تُستدعى من server.js عند الإقلاع — معلوماتية باللوغ فقط، لا تتحكّم
 // بـmigrationGate ولا تحجب أي ترافيك إطلاقاً
 async function resolveStartup({ env = process.env } = {}) {
     const requested = String(env.IMAGE_URL_CLEANUP || '').trim().toLowerCase();
