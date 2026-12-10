@@ -181,7 +181,7 @@ mongoose.connect(process.env.MONGODB_URI)
             console.log(`🚀 Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
         });
     })
-    .catch(err => console.error('❌ MongoDB connection error:', err));
+    .catch(err => console.error('❌ MongoDB connection error:', require('./utils/safeErrorLog').formatSafeError(err)));
 
 // --- معالجة الأخطاء غير المتوقعة ---
 // 🐛 إصلاح جوهري لعلّة "الموقع يتوقف بالكامل 30-60 ثانية أحياناً": كان أي وعد (Promise)
