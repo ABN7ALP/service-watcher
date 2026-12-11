@@ -218,7 +218,10 @@ function apPosterImageEl(url) {
 // منه (صفر طلب فيديو)؛ فشل تشغيل الفيديو فعلياً (مثلاً رفض CORS لاحقاً) → نفس بديل poster
 function buildPopupVideoMedia(popup) {
     const wrap = document.createElement('div');
-    Object.assign(wrap.style, { position: 'relative', width: '240px', maxWidth: '68vw', lineHeight: '0' });
+    Object.assign(wrap.style, {
+        position: 'relative', width: '240px', maxWidth: '68vw', lineHeight: '0',
+        border: 'none', background: 'none', boxShadow: 'none', backdropFilter: 'none', overflow: 'visible'
+    });
 
     const webglOK = !!(window.StackedAlphaVideoRenderer && window.StackedAlphaVideoRenderer.isSupported());
     if (!webglOK || announcementPopupLiteMode()) {
@@ -289,7 +292,10 @@ function buildAnnouncementPopupTransparent(popup, opts) {
         position: 'relative', width: '100%', maxWidth: '320px', boxSizing: 'border-box',
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         textAlign: 'center', gap: '8px', fontFamily: '"Tajawal", system-ui, "Segoe UI", Tahoma, sans-serif',
-        color: '#fff', cursor: hasAction ? 'pointer' : 'default'
+        color: '#fff', cursor: hasAction ? 'pointer' : 'default',
+        // 🛡️ طلب صريح: لا صندوق بطاقة إطلاقاً بهذا الشكل — تثبيت صريح يمنع ظهور أي حافة/ظل حتى
+        // لو تسرّبت أنماط بطاقة عامة لاحقاً (راجع بلاغ إنتاج: مستطيل باهت حول الوسائط/العنوان/الزر)
+        border: 'none', background: 'none', boxShadow: 'none', backdropFilter: 'none', overflow: 'visible'
     });
 
     if (opts.closable !== false) card.appendChild(buildAnnouncementPopupCloseBtn());
@@ -318,7 +324,10 @@ function buildAnnouncementPopupTransparent(popup, opts) {
             card.appendChild(box);
         } else {
             const mediaWrap = document.createElement('div');
-            Object.assign(mediaWrap.style, { position: 'relative' });
+            Object.assign(mediaWrap.style, {
+                position: 'relative',
+                border: 'none', background: 'none', boxShadow: 'none', backdropFilter: 'none', overflow: 'visible'
+            });
             const glow = document.createElement('div');
             Object.assign(glow.style, {
                 position: 'absolute', inset: '-40px', zIndex: '-1', borderRadius: '50%',
