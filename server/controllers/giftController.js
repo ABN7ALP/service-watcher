@@ -646,7 +646,9 @@ exports.getGiftShop = async (req, res) => {
                 isFullscreen: typeof g.isFullscreen === 'boolean' ? g.isFullscreen : (g.category === 'legendary'),
                 sortOrder: g.sortOrder,
                 videoAlpha: g.videoAlpha || 'luma',
-                videoScale: g.videoScale || 150
+                videoScale: g.videoScale || 150,
+                // بدون هذا الحقل تبويب 🍀 حظ لا يظهر أبداً بالعميل
+                lucky: (g.lucky && g.lucky.tier) ? { tier: g.lucky.tier } : null
             });
         }
         // ✅ طلب صريح بالحرف: "The client must compute the wealth-bar preview ONLY from
