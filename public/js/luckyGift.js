@@ -116,13 +116,21 @@
     // ✅ ×1-×5: عملات تطير فعلياً نحو زر الهدايا (الهدف المفتوح إن وُجد، وإلا أيقونة الرصيد
     // بالهيدر — تعمل حتى لو كان الشيت مغلقاً تماماً كما طُلب بمراجعة PR). fixed على مستوى
     // المستند كله (لا داخل container المُقيَّد) كي تعبر فوق أي عنصر آخر بالصفحة بحرية
-    function flyCoinsToTarget(count) {
+    function getFxFlyTarget() {
         const target = document.getElementById('gsheet-send') || document.getElementById('coins');
-        if (!target) return;
+        if (!target) return null;
         const r = target.getBoundingClientRect();
-        if (r.width === 0 && r.height === 0) return;
-        const targetX = r.left + r.width / 2, targetY = r.top + r.height / 2;
-        const startX = window.innerWidth / 2, startY = window.innerHeight * 0.55;
+        if (r.width === 0 && r.height === 0) return null;
+        return {
+            targetX: r.left + r.width / 2, targetY: r.top + r.height / 2,
+            startX: window.innerWidth / 2, startY: window.innerHeight * 0.55
+        };
+    }
+
+    function flyCoinsToTarget(count) {
+        const t = getFxFlyTarget();
+        if (!t) return;
+        const { targetX, targetY, startX, startY } = t;
         for (let i = 0; i < count; i++) {
             const coin = document.createElement('span');
             coin.className = 'lucky-fx-coin';
@@ -157,7 +165,21 @@
             return;
         }
         if (m <= 5) {
-            fx.innerHTML = `<div class="lucky-fx-float"><bdi dir="ltr">+${win.toLocaleString('en-US')} 🪙</bdi></div>`;
+            // 🛡️ مراجعة PR #193 (بند 3): النص العائم نفسه يطير نحو الهدف أيضاً (لا يبقى مركزياً فوق
+            // مقعد المضيف) — نفس إحداثيات flyCoinsToTarget بالضبط كي يتحركا معاً بصرياً
+            const t = getFxFlyTarget();
+            const el = document.createElement('div');
+            el.className = 'lucky-fx-float';
+            el.innerHTML = `<bdi dir="ltr">+${win.toLocaleString('en-US')} 🪙</bdi>`;
+            if (t) {
+                el.style.left = t.startX + 'px';
+                el.style.top = t.startY + 'px';
+                el.style.setProperty('--dx', (t.targetX - t.startX) + 'px');
+                el.style.setProperty('--dy', (t.targetY - t.startY) + 'px');
+            } else {
+                el.classList.add('lucky-fx-float-fallback');
+            }
+            fx.appendChild(el);
             flyCoinsToTarget(Math.min(5, Math.max(1, m)));
             setTimeout(cleanup, 1300);
             return;
@@ -185,8 +207,12 @@
     // ✅ جملة الإعلان الموحَّدة — bdi/dir="ltr" حول "×N" تحديداً (لا الجملة كاملة) يمنع خوارزمية
     // Unicode Bidi من قلب ترتيب الرمز والرقم بصرياً داخل سياق عربي محيط (مشكلة تظهر حتى بنص
     // عادي textContent، لا الهيكلة وحدها — راجع تعليق <bdi dir="ltr"> المشابه بـapp.js)
+    // 🛡️ مراجعة PR #193 (بند 5): القص لاسم طويل جداً يتم هنا بـJS قبل الإدراج (لا يُترَك لقصّ
+    // المتصفح التلقائي text-overflow:ellipsis)، فلا يسقط القص وسط/جوار نطاق bdi المعزول للمضاعف
     function luckyResultLineHTML({ senderUsername, multiplier, giftName, winAmount }) {
-        return `🍀 ${escapeHtml(senderUsername)} ربح <bdi dir="ltr">×${multiplier}</bdi> من ${escapeHtml(giftName)} (<bdi dir="ltr">${(winAmount || 0).toLocaleString('en-US')}</bdi> كوينز)`;
+        const name = String(senderUsername || '');
+        const safeName = name.length > 16 ? name.slice(0, 16) + '…' : name;
+        return `🍀 ${escapeHtml(safeName)} ربح <bdi dir="ltr">×${multiplier}</bdi> من ${escapeHtml(giftName)} (<bdi dir="ltr">${(winAmount || 0).toLocaleString('en-US')}</bdi> كوينز)`;
     }
 
     // ✅ سطر ذهبي بدردشة الغرفة (×10 فصاعداً) — عنصر مستقل خفيف، لا يمر عبر appendRoomChatMessage

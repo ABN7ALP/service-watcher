@@ -5,10 +5,21 @@ const luckyGiftController = require('../controllers/luckyGiftController');
 const authMiddleware = require('../middleware/authMiddleware');
 const { customGiftUpload } = require('../utils/cloudinary');
 const { financialLimiter } = require('../middleware/globalMiddleware');
+const luckyGiftEngine = require('../utils/luckyGiftEngine');
 
 const router = express.Router();
 
 router.use(authMiddleware);
+
+// 🛡️ مراجعة PR #193 (بند 1): مسار اختباري بحت لإجبار نتيجة سحب هدية الحظ بلقطات الشاشة —
+// لا يُضاف للتوجيه إطلاقاً إلا إن كان NODE_ENV==='test' (غير موجود كمسار بالإنتاج أبداً)، ولا
+// يغيّر جدول الاحتمالات الحقيقي المعروض بشيت القواعد، فقط نتيجة drawMultiplier التالية
+if (process.env.NODE_ENV === 'test') {
+    router.post('/lucky/__force-draw-for-tests', (req, res) => {
+        luckyGiftEngine.__setForcedMultiplierForTests(req.body.multiplier ?? null);
+        res.json({ status: 'success' });
+    });
+}
 
 router.get('/shop', giftController.getGiftShop);
 router.post('/send', giftController.sendGift);

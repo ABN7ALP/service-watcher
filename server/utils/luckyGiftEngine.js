@@ -7,7 +7,19 @@ const LuckyGiftDailyCap = require('../models/LuckyGiftDailyCap');
  * بمجموع احتمالات 100 (مُتحقَّق منه مسبقاً عند حفظ الإعدادات — راجع SystemSettings.validateLuckyGiftTier).
  * يُحوّل كل احتمال إلى شريحة على خط 0..100 ويسحب نقطة عشوائية موزونة بالتساوي (32-bit uniform).
  */
+// 🛡️ مراجعة PR #193 (بند 1): سحب محدَّد مسبقاً لأغراض الاختبار/لقطات الشاشة فقط — لا يُغيَّر
+// جدول الاحتمالات الحقيقي إطلاقاً لإظهار نتيجة معيّنة، بل يُستبدَل السحب العشوائي نفسه، ومقفول
+// تماماً خلف NODE_ENV==='test' (لا تأثير له ولا استدعاء ممكن له بالإنتاج بأي حال)
+let __forcedMultiplier = null;
+function __setForcedMultiplierForTests(multiplier) {
+    if (process.env.NODE_ENV !== 'test') throw new Error('__setForcedMultiplierForTests: للاختبارات فقط');
+    __forcedMultiplier = multiplier;
+}
+
 function drawMultiplier(odds) {
+    if (process.env.NODE_ENV === 'test' && __forcedMultiplier !== null) {
+        return odds.some(o => o.multiplier === __forcedMultiplier) ? __forcedMultiplier : odds[odds.length - 1].multiplier;
+    }
     const r = (crypto.randomBytes(4).readUInt32BE(0) / 0x100000000) * 100;
     let cumulative = 0;
     for (const row of odds) {
@@ -71,4 +83,4 @@ async function drawAndReserveWin({ tier, odds, price, perWinCap, dailyWinCap, us
     return { drawnMultiplier, paidMultiplier, winAmount: win };
 }
 
-module.exports = { drawMultiplier, downgradeToAffordable, drawAndReserveWin };
+module.exports = { drawMultiplier, downgradeToAffordable, drawAndReserveWin, __setForcedMultiplierForTests };
