@@ -169,8 +169,9 @@ describe('sendLuckyGift — خصم المرسل ذرّي', () => {
         await luckyGiftController.sendLuckyGift(req, res);
 
         expect(res.status).toHaveBeenCalledWith(200);
-        // ✅ 100 - 10 (إرسال) + 20 (ربح coins_bonus) = 110
-        expect(sender.walletCoinsPaid + sender.walletCoinsBonus).toBe(110);
+        // ✅ 100 - 10 (إرسال، من المدفوع) = 90، ثم 20 ربح يُضاف كـcoins_lucky لا coins_paid/bonus
+        expect(sender.walletCoinsPaid).toBe(90);
+        expect(sender.walletCoinsLucky).toBe(20);
         expect(db.logs).toHaveLength(1);
         expect(db.logs[0]).toMatchObject({ winAmount: 20, paidMultiplier: 2 });
     });

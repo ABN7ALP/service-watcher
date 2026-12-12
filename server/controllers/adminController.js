@@ -1086,8 +1086,9 @@ exports.adjustUserFunds = async (req, res) => {
         }
         try {
           if (coinChange < 0) {
-            const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(userId, -coinChange, session);
+            const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(userId, -coinChange, session);
             if (fromBonus > 0) entries.push({ user: userId, wallet: 'coins_bonus', delta: -fromBonus, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-bonus`, meta: { reason: reason.trim(), admin: admin._id } });
+            if (fromLucky > 0) entries.push({ user: userId, wallet: 'coins_lucky', delta: -fromLucky, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-lucky`, meta: { reason: reason.trim(), admin: admin._id } });
             if (fromPaid > 0) entries.push({ user: userId, wallet: 'coins_paid', delta: -fromPaid, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-paid`, meta: { reason: reason.trim(), admin: admin._id } });
           } else if (coinChange > 0) {
             entries.push({ user: userId, wallet: 'coins_paid', delta: coinChange, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-paid`, meta: { reason: reason.trim(), admin: admin._id } });

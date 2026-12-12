@@ -8158,16 +8158,15 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 
 
 
-/* ✅ feat/lucky-gifts: شيت إرسال هدية الحظ + بانر القواعد + تدرّج مؤثرات الربح — عناصر DOM
-   حقيقية يُنشئها public/js/luckyGift.js + public/js/app.js (showLuckyGiftSheet). Dark-only
-   كبقية الواجهة، بلا أي اعتماد على لوحة ألوان خارجية جديدة (نفس توكنز الذهبي/البنفسجي
-   المستخدَمة أصلاً بمؤثرات الكومبو/الهدايا الحالية) */
-.room-chat-lucky-icon { color: #fcd34d; }
-
-.lucky-gift-sheet { max-height: 80vh; }
+/* ✅ feat/lucky-gifts (مراجعة PR #193 — بند 1+2): بانر القواعد + تدرّج مؤثرات الربح — عناصر DOM
+   حقيقية يُنشئها public/js/luckyGift.js. البانر يُحقَن الآن داخل شيت الهدايا العادي (#gsheet-lucky-banner
+   بتبويب "🍀 حظ" فقط — لا شيت مستقل بعد الآن)، والمؤثرات تُحقَن داخل #gift-fx-ui ملء الشاشة
+   (راجع getGiftStageOverlay بـapp.js) لا صندوق صغير. Dark-only كبقية الواجهة، نفس توكنز
+   الذهبي/البنفسجي المستخدَمة أصلاً بمؤثرات الكومبو/الهدايا الحالية */
+#gsheet-lucky-banner:empty { display: none; }
 .lucky-gift-banner {
     display: flex; align-items: center; gap: 8px; background: linear-gradient(90deg, rgba(251,191,36,.18), rgba(168,85,247,.18));
-    border: 1px solid rgba(252,211,77,.4); border-radius: 999px; padding: 6px 10px; margin-bottom: 8px;
+    border: 1px solid rgba(252,211,77,.4); border-radius: 999px; padding: 6px 10px; margin: 0 12px 8px;
 }
 .lucky-gift-banner-text { flex: 1; font-size: 12px; font-weight: 800; color: #fde68a; }
 .lucky-gift-rules-link {
@@ -8176,26 +8175,14 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 }
 .lucky-gift-mute-btn { background: none; border: 0; color: #d8c9f5; font-size: 13px; padding: 4px; flex-shrink: 0; }
 
-.lucky-gift-picker { overflow-x: auto; }
-.lucky-gift-picker-chip {
-    display: flex; flex-direction: column; align-items: center; gap: 2px; flex-shrink: 0;
-    background: #211736; border: 1px solid #33264f; border-radius: 12px; padding: 8px 12px; color: #f4eeff;
-}
-.lucky-gift-picker-chip.active { border-color: #fcd34d; background: rgba(252,211,77,.12); }
-.lucky-gift-picker-price { font-size: 12px; font-weight: 800; }
-.lucky-gift-picker-name { font-size: 10px; color: #a597c4; }
-
-.lucky-gift-sheet-stage { position: relative; display: flex; justify-content: center; padding: 18px 0; overflow: visible; }
-.lucky-gift-send-btn {
-    display: flex; flex-direction: column; align-items: center; gap: 2px; width: 92px; height: 92px; border-radius: 50%;
-    border: 0; cursor: pointer; background: radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 55%, #b45309);
-    box-shadow: 0 0 0 5px rgba(252,211,77,.25), 0 8px 22px rgba(245,158,11,.5); color: #3b1d00; font-weight: 900; font-size: 13px;
-}
-.lucky-gift-send-btn:active { transform: scale(.95); }
-.lucky-gift-send-btn:disabled { opacity: .6; cursor: default; }
-.lucky-gift-send-clover { font-size: 28px; }
-
+/* ✅ ملء الشاشة فعلياً الآن — يُلحَق بـ#gift-fx-ui (fixed+inset:0+z-index:606 عبر getGiftStageOverlay
+   بـapp.js)، لا صندوق صغير مقيَّد كما كان بالشيت المستقل القديم (سبب تقطيع/تداخل ×100 بمراجعة PR) */
 .lucky-fx-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 5; }
+.lucky-fx-coin {
+    position: fixed; z-index: 607; font-size: 20px; pointer-events: none;
+    animation: luckyCoinFly .7s cubic-bezier(.3,.6,.4,1) forwards;
+}
+@keyframes luckyCoinFly { to { transform: translate(var(--dx), var(--dy)) scale(.35); opacity: 0; } }
 .lucky-fx-float {
     position: absolute; left: 50%; top: 20%; transform: translateX(-50%); font-weight: 900; font-size: 18px;
     color: #fde68a; text-shadow: 0 2px 6px #000; animation: luckyFloatUp 1.2s ease-out forwards;
@@ -8255,5 +8242,5 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 .lucky-gift-rules-loading { text-align: center; padding: 24px; color: #a597c4; }
 
 @media (prefers-reduced-motion: reduce) {
-    .lucky-fx-float, .lucky-fx-mid, .lucky-fx-jackpot, .lucky-gift-top-room-banner, .lucky-gift-global-marquee span { animation-duration: .01ms !important; }
+    .lucky-fx-float, .lucky-fx-mid, .lucky-fx-jackpot, .lucky-gift-top-room-banner, .lucky-gift-global-marquee span, .lucky-fx-coin { animation-duration: .01ms !important; }
 }

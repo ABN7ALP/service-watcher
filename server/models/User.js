@@ -37,6 +37,8 @@ const userSchema = new mongoose.Schema({
     // الحالية بالعمل بلا أي تعديل — لا واجهة محفظة جديدة بهذي المرحلة
     walletCoinsPaid: { type: Number, default: 0 },
     walletCoinsBonus: { type: Number, default: 0 },
+    // ✅ feat/lucky-gifts: ربح الحظ — يُنفَق كالمدفوع عند إعادة إهدائه (راجع walletService)
+    walletCoinsLucky: { type: Number, default: 0 },
     walletBeansW: { type: Number, default: 0 },
     walletBeansP: { type: Number, default: 0 },
     walletUsdCents: { type: Number, default: 0 },
@@ -302,7 +304,7 @@ userSchema.pre('save', function(next) {
         // الكوينز أعداد صحيحة — نمنع أي كسور نهائياً
         this.coins = Math.max(0, Math.floor(Number(this.coins) || 0));
     }
-    for (const field of ['walletCoinsPaid', 'walletCoinsBonus', 'walletBeansW', 'walletBeansP', 'walletUsdCents', 'walletAgentInventory']) {
+    for (const field of ['walletCoinsPaid', 'walletCoinsBonus', 'walletCoinsLucky', 'walletBeansW', 'walletBeansP', 'walletUsdCents', 'walletAgentInventory']) {
         if (this.isModified(field)) {
             this[field] = Math.max(0, Math.floor(Number(this[field]) || 0));
         }

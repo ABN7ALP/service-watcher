@@ -110,7 +110,7 @@ exports.sendLuckyGift = async (req, res) => {
         let luckyLog, drawResult;
         try {
             await session.withTransaction(async () => {
-                const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(senderId, price, session);
+                const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(senderId, price, session);
 
                 drawResult = await drawAndReserveWin({
                     tier, odds: cfg.odds, price, perWinCap: cfg.perWinCap, dailyWinCap: cfg.dailyWinCap,
@@ -126,30 +126,33 @@ exports.sendLuckyGift = async (req, res) => {
 
                 const entries = [];
                 if (fromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -fromBonus, type: 'lucky_send', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:send-bonus` });
+                if (fromLucky > 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: -fromLucky, type: 'lucky_send', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:send-lucky` });
                 if (fromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -fromPaid, type: 'lucky_send', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:send-paid` });
 
-                // ✅ حصة المضيف: ألماس قابل للسحب لو مصدره كوينز مدفوعة، ترويجي لو مصدره بونص —
-                // وكلاهما ترويجي دوماً لحساب مرتبط بالمرسل (نفس منطق buildGiftWalletEntries العادي)
+                // ✅ حصة المضيف: ألماس قابل للسحب لو مصدره مدفوع أو ربح حظ سابق (يُعامَل كالمدفوع
+                // عند إعادة إهدائه)، ترويجي لو مصدره بونص — وكلاهما ترويجي دوماً لحساب مرتبط
+                // بالمرسل (نفس منطق buildGiftWalletEntries العادي)
                 const hostFromBonus = Math.round(fromBonus * cfg.hostPct);
-                const hostFromPaid = Math.round(fromPaid * cfg.hostPct);
+                const hostFromCash = Math.round((fromLucky + fromPaid) * cfg.hostPct);
                 if (linked) {
-                    const hostAmount = hostFromBonus + hostFromPaid;
+                    const hostAmount = hostFromBonus + hostFromCash;
                     if (hostAmount > 0) entries.push({ user: receiverId, wallet: 'beans_p', delta: hostAmount, type: 'lucky_host_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:host`, meta: { linked: true } });
                 } else {
-                    if (hostFromPaid > 0) entries.push({ user: receiverId, wallet: 'beans_w', delta: hostFromPaid, type: 'lucky_host_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:host-w` });
+                    if (hostFromCash > 0) entries.push({ user: receiverId, wallet: 'beans_w', delta: hostFromCash, type: 'lucky_host_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:host-w` });
                     if (hostFromBonus > 0) entries.push({ user: receiverId, wallet: 'beans_p', delta: hostFromBonus, type: 'lucky_host_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:host-p` });
                 }
 
                 if (roomOwnerId) {
                     const roomFromBonus = Math.round(fromBonus * cfg.roomPct);
-                    const roomFromPaid = Math.round(fromPaid * cfg.roomPct);
-                    if (roomFromPaid > 0) entries.push({ user: roomOwnerId, wallet: 'beans_w', delta: roomFromPaid, type: 'lucky_room_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:room-w` });
+                    const roomFromCash = Math.round((fromLucky + fromPaid) * cfg.roomPct);
+                    if (roomFromCash > 0) entries.push({ user: roomOwnerId, wallet: 'beans_w', delta: roomFromCash, type: 'lucky_room_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:room-w` });
                     if (roomFromBonus > 0) entries.push({ user: roomOwnerId, wallet: 'beans_p', delta: roomFromBonus, type: 'lucky_room_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:room-p` });
                 }
 
                 if (drawResult.winAmount > 0) {
-                    // ✅ ربح الحظ دوماً coins_bonus للمرسل: قابل لإعادة الإهداء، غير مؤهَّل لأي قيمة سحب حقيقية (بند صريح بالمواصفة)
-                    entries.push({ user: senderId, wallet: 'coins_bonus', delta: drawResult.winAmount, type: 'lucky_win', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:win` });
+                    // ✅ ربح الحظ coins_lucky دوماً (طلب صريح بمراجعة PR): قابل لإعادة الإهداء مثل
+                    // المدفوع تماماً (المستلم يحصل beans_w)، لكن الفائز نفسه لا يملك أي مسار سحب مباشر لكوينزه
+                    entries.push({ user: senderId, wallet: 'coins_lucky', delta: drawResult.winAmount, type: 'lucky_win', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:win` });
                 }
 
                 if (entries.length > 0) await walletService.post(entries, session);

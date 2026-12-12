@@ -3,15 +3,17 @@ const mongoose = require('mongoose');
 // ✅ دفتر الأستاذ (feat/wallet-ledger-v1): append-only بشكل صارم — المصدر الوحيد الموثوق لكل
 // رصيد بالتطبيق. لا يُكتَب إليه إلا عبر server/utils/walletService.js (الدالة الوحيدة المخوَّلة
 // بتغيير أي رصيد). التصحيحات تكون قيد 'adjustment' جديداً من الإدارة فقط، لا تعديلاً على قيد قائم
-const LEDGER_WALLETS = ['coins_paid', 'coins_bonus', 'beans_w', 'beans_p', 'usd_cents', 'agent_inventory'];
+// ✅ feat/lucky-gifts: coins_lucky — ربح الحظ، يُنفَق كالمدفوع عند إعادة إهدائه (beans_w
+// للمستلم غير المرتبط) لكنه غير مؤهَّل للسحب المباشر من الفائز نفسه (لا مسار يسحب "كوينز" مباشرة)
+const LEDGER_WALLETS = ['coins_paid', 'coins_bonus', 'coins_lucky', 'beans_w', 'beans_p', 'usd_cents', 'agent_inventory'];
 const LEDGER_TYPES = [
     'deposit', 'withdraw', 'refund', 'gift_send', 'gift_receive', 'redeem', 'bonus',
     'opening_balance', 'adjustment', 'agent_transfer', 'custom_gift_fee', 'custom_gift_refund',
     'coin_purchase', 'frame_purchase', 'pk_reward', 'fan_club_join', 'purchase', 'agent_inventory_topup',
     // ✅ feat/daily-checkin: مكافأة كوينز من هدية الدخول اليومي
     'daily_checkin',
-    // ✅ feat/lucky-gifts: خصم المرسل، حصة المضيف، حصة الغرفة/الوكالة، وربح المرسل (coins_bonus
-    // دوماً — قابل لإعادة الإهداء، غير مؤهَّل للسحب — راجع luckyGiftController)
+    // ✅ feat/lucky-gifts: خصم المرسل، حصة المضيف، حصة الغرفة/الوكالة، وربح المرسل (coins_lucky
+    // دوماً — قابل لإعادة الإهداء، غير مؤهَّل للسحب المباشر — راجع luckyGiftController)
     'lucky_send', 'lucky_host_share', 'lucky_room_share', 'lucky_win'
 ];
 

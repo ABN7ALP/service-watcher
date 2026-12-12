@@ -809,10 +809,11 @@ exports.sendOneTimeMessage = async (req, res) => {
             const session = await mongoose.startSession();
             try {
                 await session.withTransaction(async () => {
-                    const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(senderId, EXTRA_MESSAGE_COST, session);
+                    const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(senderId, EXTRA_MESSAGE_COST, session);
                     const idemBase = new mongoose.Types.ObjectId();
                     const entries = [];
                     if (fromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -fromBonus, type: 'purchase', refType: 'PrivateChat', refId: idemBase, idempotencyKey: `${idemBase}:bonus` });
+                    if (fromLucky > 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: -fromLucky, type: 'purchase', refType: 'PrivateChat', refId: idemBase, idempotencyKey: `${idemBase}:lucky` });
                     if (fromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -fromPaid, type: 'purchase', refType: 'PrivateChat', refId: idemBase, idempotencyKey: `${idemBase}:paid` });
                     await walletService.post(entries, session);
                     senderDoc = await User.findById(senderId).select('coins').session(session);

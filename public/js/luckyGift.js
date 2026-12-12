@@ -113,8 +113,33 @@
         }
     }
 
-    // ✅ تدرّج المؤثرات الأربعة بالمواصفة بالضبط — container هو عنصر نسبي (position:relative)
-    // يُستخدَم كمرجع لتموضع العناصر المُطلَقة (floats/بانر/جائزة كبرى) فوقه
+    // ✅ ×1-×5: عملات تطير فعلياً نحو زر الهدايا (الهدف المفتوح إن وُجد، وإلا أيقونة الرصيد
+    // بالهيدر — تعمل حتى لو كان الشيت مغلقاً تماماً كما طُلب بمراجعة PR). fixed على مستوى
+    // المستند كله (لا داخل container المُقيَّد) كي تعبر فوق أي عنصر آخر بالصفحة بحرية
+    function flyCoinsToTarget(count) {
+        const target = document.getElementById('gsheet-send') || document.getElementById('coins');
+        if (!target) return;
+        const r = target.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return;
+        const targetX = r.left + r.width / 2, targetY = r.top + r.height / 2;
+        const startX = window.innerWidth / 2, startY = window.innerHeight * 0.55;
+        for (let i = 0; i < count; i++) {
+            const coin = document.createElement('span');
+            coin.className = 'lucky-fx-coin';
+            coin.textContent = '🪙';
+            const jitterX = (Math.random() * 50 - 25), jitterY = (Math.random() * 30 - 15);
+            coin.style.left = (startX + jitterX) + 'px';
+            coin.style.top = (startY + jitterY) + 'px';
+            coin.style.setProperty('--dx', (targetX - startX - jitterX) + 'px');
+            coin.style.setProperty('--dy', (targetY - startY - jitterY) + 'px');
+            coin.style.animationDelay = (i * 70) + 'ms';
+            document.body.appendChild(coin);
+            setTimeout(() => coin.remove(), 900 + i * 70);
+        }
+    }
+
+    // ✅ تدرّج المؤثرات الأربعة بالمواصفة بالضبط — container ملء الشاشة فعلياً دوماً الآن
+    // (#gift-fx-ui عبر getGiftStageOverlay بـapp.js، لا صندوق صغير مقيَّد — مراجعة PR #193 بند 2)
     function showResultEffect(container, result) {
         if (!container) return;
         const m = result.paidMultiplier ?? result.multiplier ?? 0;
@@ -133,6 +158,7 @@
         }
         if (m <= 5) {
             fx.innerHTML = `<div class="lucky-fx-float"><bdi dir="ltr">+${win.toLocaleString('en-US')} 🪙</bdi></div>`;
+            flyCoinsToTarget(Math.min(5, Math.max(1, m)));
             setTimeout(cleanup, 1300);
             return;
         }
@@ -194,6 +220,6 @@
 
     window.LuckyGiftUI = {
         bannerHTML, wireBannerControls, openRulesSheet, showResultEffect,
-        appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound
+        appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound, flyCoinsToTarget
     };
 })();

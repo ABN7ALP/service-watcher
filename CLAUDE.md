@@ -99,3 +99,17 @@ Standing, permanent — applies to every future screen/page/sheet against this r
 - **Skeletons sized like the real content** — no layout jump when data arrives. Every section that can fail loads independently with its own retry, never a blank screen for the whole page over one failed fetch.
 - **Bandwidth.** Images `loading="lazy" decoding="async"`. Cloudinary URLs always transformed to the display size actually used (e.g. `w_160` for an avatar, never the original), plus `f_auto,q_auto`. Static images/gift assets get long-`max-age` + versioned-URL HTTP caching so a re-login doesn't re-download them. Cache profile-ish data in memory per session with a short TTL; refetch only what changed, not the whole page.
 - **Weak devices.** No heavy animations on open; respect `prefers-reduced-motion`.
+
+---
+
+## 📸 Verification standard for screenshots
+
+Added after the owner's review of PR #193 (lucky gifts). Standing, permanent — applies to this PR and every future one that ships UI screenshots as proof.
+
+- **Screenshots must come from the real app, never a hand-built harness or mock page.** A static preview page, a page with `fetch`/data mocked, or hand-copied markup that merely mirrors real classes is not acceptable evidence, even if it visually resembles the real screen.
+- **Real database, real transactions.** Start `mongodb-memory-server` as a ReplSet (its binary downloads from mongodb.org, which is allowed on this network) — a standalone replica set is required because Mongo transactions (`session.withTransaction`) do not work on a non-replica-set instance. Point `MONGODB_URI` at it.
+- **Real server.** Spawn the real `node server/server.js` as a child process against that database — see `scripts/load-gift-combo.js` for the pattern. Do not import/call controllers directly or run the app in-process.
+- **Real seeded data.** Seed through the real models or the real HTTP API (never a hand-built fixture object): an admin, a host, 2–3 users with long Arabic names, at least one user with no profile image, wallet coins, a room with seats, and whichever real gifts/cosmetics the feature needs.
+- **Real browser, real flow.** Drive actual Chromium via Playwright at 360px: log in through the real login page, open the real screens, perform the real action (send the gift, buy the item, save the form), and screenshot what actually rendered — not a staged DOM state.
+- **Real assets when they exist.** Use the owner-provided assets if any exist for the feature; fall back to a placeholder only when none exist, and say so explicitly in the PR/reply.
+- **If blocked, stop and say exactly what blocks it** (no network path to the `mongodb-memory-server` binary, ReplSet init failing in this container, etc.) — never silently fall back to a mock/static page instead.

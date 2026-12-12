@@ -123,10 +123,11 @@ exports.purchaseFrame = async (req, res) => {
                 // (من القراءة أو من post() نفسها لو تغيّر الرصيد بين القراءة والتنفيذ تحت تضارب
                 // كتابة حقيقي) يُترجَمان معاً — راجع buildGiftWalletEntries بـgiftController.js
                 try {
-                    const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(userId, price, session);
+                    const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(userId, price, session);
                     const idemBase = new mongoose.Types.ObjectId();
                     const entries = [];
                     if (fromBonus > 0) entries.push({ user: userId, wallet: 'coins_bonus', delta: -fromBonus, type: 'frame_purchase', refType: 'ProfileFrame', refId: frame._id, idempotencyKey: `${idemBase}:bonus` });
+                    if (fromLucky > 0) entries.push({ user: userId, wallet: 'coins_lucky', delta: -fromLucky, type: 'frame_purchase', refType: 'ProfileFrame', refId: frame._id, idempotencyKey: `${idemBase}:lucky` });
                     if (fromPaid > 0) entries.push({ user: userId, wallet: 'coins_paid', delta: -fromPaid, type: 'frame_purchase', refType: 'ProfileFrame', refId: frame._id, idempotencyKey: `${idemBase}:paid` });
                     await walletService.post(entries, session);
                 } catch (err) {
@@ -362,10 +363,11 @@ async function checkAndExpireActiveFrame(user, io = null) {
     const applyRenewals = async (session) => {
         for (const { entry, price, isActive } of renewalCandidates) {
             try {
-                const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(user._id, price, session);
+                const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(user._id, price, session);
                 const idemBase = new mongoose.Types.ObjectId();
                 const walletEntries = [];
                 if (fromBonus > 0) walletEntries.push({ user: user._id, wallet: 'coins_bonus', delta: -fromBonus, type: 'frame_purchase', refType: 'ProfileFrame', refId: entry.frame, idempotencyKey: `${idemBase}:bonus` });
+                if (fromLucky > 0) walletEntries.push({ user: user._id, wallet: 'coins_lucky', delta: -fromLucky, type: 'frame_purchase', refType: 'ProfileFrame', refId: entry.frame, idempotencyKey: `${idemBase}:lucky` });
                 if (fromPaid > 0) walletEntries.push({ user: user._id, wallet: 'coins_paid', delta: -fromPaid, type: 'frame_purchase', refType: 'ProfileFrame', refId: entry.frame, idempotencyKey: `${idemBase}:paid` });
                 await walletService.post(walletEntries, session);
             } catch (err) {

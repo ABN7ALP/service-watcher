@@ -983,10 +983,11 @@ exports.purchaseBackground = async (req, res) => {
         try {
             await session.withTransaction(async () => {
                 try {
-                    const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(req.user.id, chosen.price, session);
+                    const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(req.user.id, chosen.price, session);
                     const idemBase = new mongoose.Types.ObjectId();
                     const entries = [];
                     if (fromBonus > 0) entries.push({ user: req.user.id, wallet: 'coins_bonus', delta: -fromBonus, type: 'purchase', refType: 'VoiceRoom', refId: room._id, idempotencyKey: `${idemBase}:bonus` });
+                    if (fromLucky > 0) entries.push({ user: req.user.id, wallet: 'coins_lucky', delta: -fromLucky, type: 'purchase', refType: 'VoiceRoom', refId: room._id, idempotencyKey: `${idemBase}:lucky` });
                     if (fromPaid > 0) entries.push({ user: req.user.id, wallet: 'coins_paid', delta: -fromPaid, type: 'purchase', refType: 'VoiceRoom', refId: room._id, idempotencyKey: `${idemBase}:paid` });
                     await walletService.post(entries, session);
                 } catch (err) {

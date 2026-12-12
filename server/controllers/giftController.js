@@ -30,15 +30,16 @@ function distributeExact(total, n) {
 }
 
 // ✅ دفتر الأستاذ (feat/wallet-ledger-v1): يبني قيود المحفظة لهدية واحدة أو دفعة لعدة مستلمين
-// بنفس القيمة لكل واحد — خصم كوينز المرسل (بونص أولاً ثم مدفوع، عبر computeCoinSpendSplit)،
-// وإيداع فول كل مستلم مقسَّماً تماماً حسب مصدر التمويل (مدفوع→beans_w قابلة للسحب، بونص→
-// beans_p ترويجية)، أو الكل beans_p لحساب مرتبط بالمرسل (آخر فحص linkageService.areLinked)
-// بصرف النظر عن المصدر. idemBase فريد لكل عملية إهداء فعلية (معرّف GiftLog) يمنع أي تكرار
-// عند إعادة محاولة — لا يكتب شيئاً بنفسه، المتصل يمرّر الناتج لـwalletService.post بنفس المعاملة
+// بنفس القيمة لكل واحد — خصم كوينز المرسل (بونص أولاً، ثم ربح الحظ، ثم مدفوع، عبر
+// computeCoinSpendSplit)، وإيداع فول كل مستلم مقسَّماً تماماً حسب مصدر التمويل (مدفوع أو ربح
+// حظ معاً→beans_w قابلة للسحب، بونص→beans_p ترويجية)، أو الكل beans_p لحساب مرتبط بالمرسل
+// (آخر فحص linkageService.areLinked) بصرف النظر عن المصدر. idemBase فريد لكل عملية إهداء فعلية
+// (معرّف GiftLog) يمنع أي تكرار عند إعادة محاولة — لا يكتب شيئاً بنفسه، المتصل يمرّر الناتج
+// لـwalletService.post بنفس المعاملة
 async function buildGiftWalletEntries({ senderId, receiverIds, totalCost, session, idemBase, linkedFlags }) {
-    let fromBonus, fromPaid;
+    let fromBonus, fromLucky, fromPaid;
     try {
-        ({ fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(senderId, totalCost, session));
+        ({ fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(senderId, totalCost, session));
     } catch (err) {
         // ✅ walletService يرمي INSUFFICIENT_FUNDS — يُترجَم هنا مرة واحدة لكل مسارات الإهداء
         // لعقد 'INSUFFICIENT' {balance,needed} القديم الذي يعتمده socketService.js/app.js فعلياً
@@ -49,19 +50,22 @@ async function buildGiftWalletEntries({ senderId, receiverIds, totalCost, sessio
         }
         throw err;
     }
+    fromLucky = fromLucky || 0;
     const entries = [];
     if (fromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -fromBonus, type: 'gift_send', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:send-bonus` });
+    if (fromLucky > 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: -fromLucky, type: 'gift_send', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:send-lucky` });
     if (fromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -fromPaid, type: 'gift_send', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:send-paid` });
 
     const bonusShares = distributeExact(fromBonus, receiverIds.length);
-    const paidShares = distributeExact(fromPaid, receiverIds.length);
+    // ✅ ربح الحظ يُنفَق "كالمدفوع" من منظور المستلم — فول قابلة للسحب، لا ترويجية (طلب صريح بمراجعة PR)
+    const cashShares = distributeExact(fromLucky + fromPaid, receiverIds.length);
     receiverIds.forEach((receiverId, i) => {
-        const bShare = bonusShares[i], pShare = paidShares[i];
+        const bShare = bonusShares[i], cShare = cashShares[i];
         if (linkedFlags[i]) {
-            const amount = bShare + pShare;
+            const amount = bShare + cShare;
             if (amount > 0) entries.push({ user: receiverId, wallet: 'beans_p', delta: amount, type: 'gift_receive', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:recv-linked-${i}`, meta: { linked: true } });
         } else {
-            if (pShare > 0) entries.push({ user: receiverId, wallet: 'beans_w', delta: pShare, type: 'gift_receive', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:recv-w-${i}` });
+            if (cShare > 0) entries.push({ user: receiverId, wallet: 'beans_w', delta: cShare, type: 'gift_receive', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:recv-w-${i}` });
             if (bShare > 0) entries.push({ user: receiverId, wallet: 'beans_p', delta: bShare, type: 'gift_receive', refType: 'GiftLog', refId: idemBase, idempotencyKey: `${idemBase}:recv-p-${i}` });
         }
     });
