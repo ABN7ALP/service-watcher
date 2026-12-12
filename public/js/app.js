@@ -1903,6 +1903,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <button id="room-gift-icon-btn" class="room-chat-dock-icon room-chat-gift-icon" title="الهدايا">
                     <i class="fas fa-gift"></i>
                 </button>
+                <button id="room-lucky-gift-btn" class="room-chat-dock-icon room-chat-lucky-icon" title="هدية الحظ">🍀</button>
                 <button id="room-chat-more-btn" class="room-chat-dock-icon" title="المزيد">
                     <i class="fas fa-ellipsis"></i>
                     <span id="room-chat-more-badge" class="hidden room-chat-mini-badge">0</span>
@@ -1929,6 +1930,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // ✅ زر هدايا الغرفة — يفتح نافذة تحديد مستلمين متعددين من المقاعد الفعلية
         document.getElementById('room-gift-icon-btn')?.addEventListener('click', () => {
             if (currentVoiceRoomId) showRoomGiftModal(currentVoiceRoomId);
+        });
+
+        // ✅ feat/lucky-gifts: شيت مستقل تماماً عن محرّك الكومبو/المستلمين المتعدّدين أعلاه —
+        // هدية حظ واحدة لكل ضغطة، ترسَل دوماً لمضيف الغرفة الحالي (راجع showLuckyGiftSheet)
+        document.getElementById('room-lucky-gift-btn')?.addEventListener('click', () => {
+            if (currentVoiceRoomId) showLuckyGiftSheet(currentVoiceRoomId);
         });
 
         // ✅ زر "المزيد" — يجمّع الموسيقى/الرسائل/التفاعل بقائمة واحدة بدل صف أيقونات مزدحم
@@ -9998,6 +10005,20 @@ function showXpGainAnimation(amount) {
         // ✅ تمت إزالة إشعار "تم تحديث رصيدك" — تحديث الرقم بالهيدر كافٍ
     });
 
+    // ✅ feat/lucky-gifts: بثّ نتيجة ×10 فصاعداً لكل من بالغرفة (سطر دردشة ذهبي)، وبانر علوي
+    // إضافي داخل الغرفة فقط من ×50 فصاعداً — السيرفر هو من يقرر هذا التدرّج (راجع luckyGiftController)
+    socket.on('luckyGift:roomResult', (payload) => {
+        if (!payload || payload.roomId !== currentVoiceRoomId) return;
+        LuckyGiftUI.appendRoomChatLuckyLine(document.getElementById('room-chat-messages'), payload);
+        if (payload.multiplier >= 50) LuckyGiftUI.showTopRoomBanner(payload);
+    });
+
+    // ✅ ×500 فصاعداً: شريط يمرّ بكل الشاشة بصرف النظر عن الغرفة الحالية
+    socket.on('luckyGift:jackpot', (payload) => {
+        if (!payload) return;
+        LuckyGiftUI.showGlobalMarquee(payload);
+    });
+
     // ✅ زر الكتم انتقل لقائمة "المزيد" (تُعاد بناؤه بالكامل بكل فتحة، فتعكس القيمة المحدَّثة
     // هنا تلقائياً) — كل ما تحتاجه هذي الدالة هو تحديث حالة myIsMuted نفسها فقط
     function syncMuteButtonUI(isMuted) {
@@ -16809,6 +16830,121 @@ async function showGiftStoreModal(targetUserId, targetUsername) {
     }
 }
 
+// ✅ feat/lucky-gifts: شيت مستقل بالكامل عن شيتي الهدايا أعلاه (لا يلمس comboSender/setupGiftComboSend
+// ولا منطق المستلمين المتعدّدين بـshowRoomGiftModal — كلاهما مُحسَّن بعناية فائقة لسلوك اللمس
+// بالهاتف عبر جولات إصلاح متعدّدة موثَّقة بتعليقاتهما، فتعديلهما لأجل مسار حظ مختلف جذرياً
+// يحمل خطر كسر غير ضروري). يُرسِل دوماً لمضيف الغرفة الحالي (currentRoomHostId) — نفس تصميم
+// النموذج الأولي المعتمد (phone widget: زر 🍀 واحد يرسل للمضيفة مباشرة، بلا منتقي مستلمين)
+async function showLuckyGiftSheet(roomId) {
+    const existing = document.getElementById('lucky-gift-sheet-modal');
+    if (existing) existing.remove();
+    if (!currentRoomHostId) {
+        showNotification('لا يمكن إرسال هدية الحظ الآن', 'error');
+        return;
+    }
+
+    const shellHTML = `
+        <div id="lucky-gift-sheet-modal" class="fixed inset-0 bg-black/70 flex items-end md:items-center justify-center z-[330] p-0 md:p-2">
+            <div class="room-gift-sheet lucky-gift-sheet w-full md:max-w-sm text-white flex flex-col animate-[slideUp_0.25s_ease-out]">
+                <div class="w-9 h-1 bg-gray-600 rounded-full mx-auto mt-2 mb-1 md:hidden flex-shrink-0"></div>
+                <div class="flex items-center justify-between px-3 pt-1">
+                    <h3 class="text-sm font-bold">🍀 هدية الحظ</h3>
+                    <button id="lucky-gift-sheet-close" class="text-gray-400 hover:text-white p-2"><i class="fas fa-times"></i></button>
+                </div>
+                <div id="lucky-gift-sheet-body" class="px-3 pb-3 overflow-y-auto flex-1">
+                    <div class="text-center text-gray-400 py-8"><i class="fas fa-spinner fa-spin"></i></div>
+                </div>
+            </div>
+        </div>
+    `;
+    document.getElementById('game-container').insertAdjacentHTML('beforeend', shellHTML);
+    const modal = document.getElementById('lucky-gift-sheet-modal');
+    modal.addEventListener('click', (e) => { if (e.target.id === 'lucky-gift-sheet-modal') modal.remove(); });
+    document.getElementById('lucky-gift-sheet-close').addEventListener('click', () => modal.remove());
+
+    try {
+        const gifts = (await getGiftShopCatalog()).filter(g => g.lucky && g.lucky.tier);
+        const body = document.getElementById('lucky-gift-sheet-body');
+        if (gifts.length === 0) {
+            body.innerHTML = `<p class="text-center text-gray-400 py-8">لا توجد هدايا حظ متاحة حالياً</p>`;
+            return;
+        }
+        const currentUser = JSON.parse(localStorage.getItem('user')) || {};
+        let selected = gifts[0];
+
+        function render() {
+            const maxMultiplier = selected.lucky.tier === 'premium' ? 1000 : (selected.lucky.tier === 'medium' ? 500 : 100);
+            body.innerHTML = `
+                ${LuckyGiftUI.bannerHTML(selected.lucky.tier, maxMultiplier)}
+                <div class="lucky-gift-picker flex gap-2 my-2">
+                    ${gifts.map(g => `
+                        <button type="button" class="lucky-gift-picker-chip${g._id === selected._id ? ' active' : ''}" data-gift-id="${g._id}">
+                            <span class="lucky-gift-picker-price">${coinIconHTML(12)} ${g.discountedPrice || g.price}</span>
+                            <span class="lucky-gift-picker-name">${escapeHtml(g.name)}</span>
+                        </button>
+                    `).join('')}
+                </div>
+                <div class="lucky-gift-sheet-stage">
+                    <button type="button" id="lucky-gift-send-btn" class="lucky-gift-send-btn">
+                        <span class="lucky-gift-send-clover">🍀</span>
+                        <span>${coinIconHTML(12)} ${selected.discountedPrice || selected.price}</span>
+                    </button>
+                </div>
+                <p class="text-center text-[11px] text-gray-400 mt-1">الرصيد: ${coinIconHTML(11)} ${(currentUser.coins || 0).toLocaleString('en-US')}</p>
+            `;
+            LuckyGiftUI.wireBannerControls(body);
+            body.querySelectorAll('.lucky-gift-picker-chip').forEach(chip => {
+                chip.addEventListener('click', () => {
+                    selected = gifts.find(g => g._id === chip.dataset.giftId) || selected;
+                    render();
+                });
+            });
+            document.getElementById('lucky-gift-send-btn').addEventListener('click', sendLuckyGiftOnce);
+        }
+
+        let sending = false;
+        async function sendLuckyGiftOnce() {
+            if (sending) return;
+            const price = selected.discountedPrice || selected.price;
+            const localUser = JSON.parse(localStorage.getItem('user')) || {};
+            if ((localUser.coins || 0) < price) {
+                showNotification('رصيد الكوينز غير كافٍ للإرسال', 'error', 'fa-coins');
+                return;
+            }
+            sending = true;
+            const sendBtn = document.getElementById('lucky-gift-send-btn');
+            if (sendBtn) sendBtn.disabled = true;
+            try {
+                const response = await fetch('/api/gifts/lucky/send', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ receiverId: currentRoomHostId, giftId: selected._id, roomId: roomId === 'main' ? undefined : roomId })
+                });
+                const result = await response.json();
+                if (!response.ok || result.status !== 'success') {
+                    showNotification(result.message || 'تعذّر إرسال الهدية', 'error');
+                    return;
+                }
+                const freshUser = JSON.parse(localStorage.getItem('user')) || {};
+                freshUser.coins = (freshUser.coins || 0) - price + (result.data.winAmount || 0);
+                localStorage.setItem('user', JSON.stringify(freshUser));
+                setHeaderCoinsSilent(freshUser.coins);
+                LuckyGiftUI.showResultEffect(document.querySelector('.lucky-gift-sheet-stage'), result.data);
+                render();
+            } catch (e) {
+                showNotification('خطأ بالاتصال', 'error');
+            } finally {
+                sending = false;
+            }
+        }
+
+        render();
+    } catch (error) {
+        console.error('[LUCKY GIFT] sheet error:', error);
+        document.getElementById('lucky-gift-sheet-body').innerHTML = `<div class="text-center text-red-400 py-8">فشل تحميل هدايا الحظ</div>`;
+    }
+}
+
 // ✅ هدايا v2 — ترتيب الفئات الثابت + لون كل فئة (متغيّر CSS على .gsheet) + خريطة تسميات
 // الكمية العربية، مطابقة حرفية لـdocs/design/gift-system-prototype.html
 const GSHEET_CATS = [
@@ -18954,7 +19090,7 @@ function renderGiftCardHTML(g) {
     const rarity = g.category || 'common';
     return `
         <button type="button" class="gift-card-wrapper rounded-xl p-2 transition-all flex flex-col items-center w-full"
-             data-gift-id="${g._id}" data-gift-name="${g.name}" data-gift-price="${g.discountedPrice || g.price}" data-gift-icon="${g.icon || '🎁'}" data-gift-image="${g.imageUrl || ''}">
+             data-gift-id="${g._id}" data-gift-name="${g.name}" data-gift-price="${g.discountedPrice || g.price}" data-gift-icon="${g.icon || '🎁'}" data-gift-image="${g.imageUrl || ''}" data-gift-lucky-tier="${(g.lucky && g.lucky.tier) || ''}">
             <div class="gift-visual-slot w-10 h-10 flex items-center justify-center mx-auto pointer-events-none" data-rarity="${rarity}">
                 ${g.imageUrl ? `<img src="${g.imageUrl}" class="gift-visual-img w-10 h-10 object-contain">` : `<span class="text-3xl">${g.icon || '🎁'}</span>`}
             </div>

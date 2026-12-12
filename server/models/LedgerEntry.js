@@ -9,7 +9,10 @@ const LEDGER_TYPES = [
     'opening_balance', 'adjustment', 'agent_transfer', 'custom_gift_fee', 'custom_gift_refund',
     'coin_purchase', 'frame_purchase', 'pk_reward', 'fan_club_join', 'purchase', 'agent_inventory_topup',
     // ✅ feat/daily-checkin: مكافأة كوينز من هدية الدخول اليومي
-    'daily_checkin'
+    'daily_checkin',
+    // ✅ feat/lucky-gifts: خصم المرسل، حصة المضيف، حصة الغرفة/الوكالة، وربح المرسل (coins_bonus
+    // دوماً — قابل لإعادة الإهداء، غير مؤهَّل للسحب — راجع luckyGiftController)
+    'lucky_send', 'lucky_host_share', 'lucky_room_share', 'lucky_win'
 ];
 
 const ledgerEntrySchema = new mongoose.Schema({

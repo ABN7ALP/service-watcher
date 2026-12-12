@@ -132,8 +132,111 @@ const systemSettingsSchema = new mongoose.Schema({
     poolMinBeans: { type: Number, default: 30000 },
     poolMinListeners: { type: Number, default: 2 },
 
+    // ✅ feat/lucky-gifts: جدول احتمالات/حدود كل فئة هدية محظوظة — كل الأرقام قابلة للتعديل من
+    // لوحة الإدارة فقط (adminController.updateLuckyGiftTiers يفرض قاعدة التحقق أدناه قبل الحفظ،
+    // راجع validateLuckyGiftTier). odds: مضاعف → نسبة احتمال (٪)، يجب أن يجمع 100 تماماً.
+    // hostPct: نسبة ثابتة للمضيف (ألماس) من كل إرسال. roomPct: نسبة الغرفة/الوكالة.
+    // poolPct: نسبة صندوق الجوائز (يجب أن تتجاوز RTP المحسوبة من odds لتبقى مربحة للمنصة على
+    // المدى الطويل). perWinCap/dailyWinCap: كوينز، أقصى ربح بالمرة/باليوم لكل حساب لهذي الفئة
+    luckyGiftTiers: {
+        type: new mongoose.Schema({
+            normal: { type: mongoose.Schema.Types.Mixed, required: true },
+            medium: { type: mongoose.Schema.Types.Mixed, required: true },
+            premium: { type: mongoose.Schema.Types.Mixed, required: true }
+        }, { _id: false }),
+        default: () => ({
+            normal: {
+                odds: [
+                    { multiplier: 0, probability: 58.122 },
+                    { multiplier: 1, probability: 25 },
+                    { multiplier: 2, probability: 12 },
+                    { multiplier: 5, probability: 4.5 },
+                    { multiplier: 10, probability: 0.32 },
+                    { multiplier: 50, probability: 0.05 },
+                    { multiplier: 100, probability: 0.008 }
+                ],
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000, dailyWinCap: 20000
+            },
+            medium: {
+                odds: [
+                    { multiplier: 0, probability: 57.563 },
+                    { multiplier: 1, probability: 25 },
+                    { multiplier: 2, probability: 12 },
+                    { multiplier: 5, probability: 5 },
+                    { multiplier: 10, probability: 0.4 },
+                    { multiplier: 50, probability: 0.03 },
+                    { multiplier: 100, probability: 0.005 },
+                    { multiplier: 500, probability: 0.002 }
+                ],
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000, dailyWinCap: 20000
+            },
+            premium: {
+                odds: [
+                    { multiplier: 0, probability: 57.50825 },
+                    { multiplier: 1, probability: 25 },
+                    { multiplier: 2, probability: 12 },
+                    { multiplier: 5, probability: 5 },
+                    { multiplier: 10, probability: 0.4 },
+                    { multiplier: 50, probability: 0.08 },
+                    { multiplier: 100, probability: 0.01 },
+                    { multiplier: 500, probability: 0.0015 },
+                    { multiplier: 1000, probability: 0.00025 }
+                ],
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.86, perWinCap: 10000, dailyWinCap: 20000
+            }
+        })
+    },
+
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
 }, { timestamps: true });
+
+// 🛡️ قاعدة التحقق الوحيدة لكل فئة هدية محظوظة (البند المطلوب صريحاً): odds يجب أن تجمع 100٪
+// تماماً (سماحية تقريب 1e-6)، RTP المحسوبة من odds يجب أن تبقى أقل من poolPct (الصندوق يغطيها
+// دوماً)، وhostPct + RTP×0.70 يجب ألا يتجاوز 0.80 (سقف إجمالي حصة المستخدمين من كل إرسال) —
+// يُستدعى من adminController.updateLuckyGiftTiers قبل أي حفظ، يرمي رسالة عربية واضحة عند الرفض
+function validateLuckyGiftTier(tierKey, cfg) {
+    if (!cfg || !Array.isArray(cfg.odds) || cfg.odds.length === 0) {
+        throw new Error(`فئة "${tierKey}": جدول الاحتمالات (odds) مطلوب`);
+    }
+    let sum = 0, rtp = 0;
+    for (const row of cfg.odds) {
+        const m = Number(row.multiplier), p = Number(row.probability);
+        if (!Number.isFinite(m) || m < 0 || !Number.isFinite(p) || p < 0) {
+            throw new Error(`فئة "${tierKey}": قيمة مضاعف/احتمال غير صالحة بجدول الاحتمالات`);
+        }
+        sum += p;
+        rtp += (m * p) / 100;
+    }
+    if (Math.abs(sum - 100) > 1e-6) {
+        throw new Error(`فئة "${tierKey}": مجموع نسب الاحتمالات يجب أن يساوي 100٪ تماماً (الحالي: ${sum.toFixed(6)}٪)`);
+    }
+    const hostPct = Number(cfg.hostPct), roomPct = Number(cfg.roomPct), poolPct = Number(cfg.poolPct);
+    if (![hostPct, roomPct, poolPct].every(Number.isFinite) || hostPct < 0 || roomPct < 0 || poolPct <= 0) {
+        throw new Error(`فئة "${tierKey}": hostPct/roomPct/poolPct يجب أن تكون أرقاماً صالحة`);
+    }
+    if (rtp >= poolPct) {
+        throw new Error(`فئة "${tierKey}": RTP المحسوبة (${(rtp * 100).toFixed(3)}٪) يجب أن تكون أقل من poolPct (${(poolPct * 100).toFixed(1)}٪)`);
+    }
+    if (hostPct + rtp * 0.70 > 0.80) {
+        throw new Error(`فئة "${tierKey}": hostPct + RTP×0.70 (${((hostPct + rtp * 0.70) * 100).toFixed(2)}٪) يجب ألا يتجاوز 80٪`);
+    }
+    const perWinCap = Number(cfg.perWinCap), dailyWinCap = Number(cfg.dailyWinCap);
+    if (!Number.isFinite(perWinCap) || perWinCap <= 0 || !Number.isFinite(dailyWinCap) || dailyWinCap <= 0) {
+        throw new Error(`فئة "${tierKey}": perWinCap/dailyWinCap يجب أن تكونا أرقاماً موجبة`);
+    }
+    if (perWinCap > dailyWinCap) {
+        throw new Error(`فئة "${tierKey}": perWinCap لا يمكن أن يتجاوز dailyWinCap`);
+    }
+    return { rtp };
+}
+
+function validateLuckyGiftTiers(tiers) {
+    if (!tiers) throw new Error('luckyGiftTiers مطلوبة');
+    for (const key of ['normal', 'medium', 'premium']) {
+        if (!tiers[key]) throw new Error(`فئة "${key}" مفقودة بـluckyGiftTiers`);
+        validateLuckyGiftTier(key, tiers[key]);
+    }
+}
 
 // 🛡️ طلب صريح بمراجعة PR (سيل الهدايا، البند 1-3): "find-then-create" السابقة لم تكن ذرّية —
 // عدة طلبات متزامنة (كعدة مرسلين يسجّلون الدخول بنفس اللحظة تقريباً، أو عدة هدايا متزامنة
@@ -151,3 +254,5 @@ systemSettingsSchema.statics.getSettings = async function () {
 };
 
 module.exports = mongoose.model('SystemSettings', systemSettingsSchema);
+module.exports.validateLuckyGiftTiers = validateLuckyGiftTiers;
+module.exports.validateLuckyGiftTier = validateLuckyGiftTier;

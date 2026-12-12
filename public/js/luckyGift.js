@@ -1,0 +1,199 @@
+// ملف: luckyGift.js
+// ✅ feat/lucky-gifts: طبقة عرض مستقلة (نفس نمط bubble-frame-render.js/entrance-banner-render.js
+// المجاورين — دوال عرض خالصة على window، بلا أي اعتماد على socket/DOM غرفة محدَّدة وقت التحميل؛
+// app.js يستدعيها ويربط socket.on بنفسه). مسؤوليتها: شيت إرسال هدية الحظ + شيت القواعد + تدرّج
+// المؤثرات الأربعة بالمواصفة (×0 / ×1-5 / ×10 / ×50-100 / ×500+) + صوت WebAudio مُصنَّع (بلا أي
+// ملف صوتي) يحترم الكتم وبادرة المستخدم (لا يُشغَّل إلا من داخل معالج click فعلي)
+(function () {
+    'use strict';
+
+    const MUTE_KEY = 'luckyGiftSoundMuted';
+    function isMuted() { return localStorage.getItem(MUTE_KEY) === '1'; }
+    function setMuted(v) { localStorage.setItem(MUTE_KEY, v ? '1' : '0'); }
+
+    // ✅ WebAudio بحت — لا ملف صوتي، يُصنَّع عند الطلب فقط من داخل بادرة مستخدم حقيقية (نقرة
+    // زر الإرسال)، يحترم الكتم. نغمة تتدرّج حدّتها/مدّتها مع حجم الربح (المضاعف المدفوع فعلياً)
+    let sharedAudioCtx = null;
+    function playLuckySound(paidMultiplier) {
+        if (isMuted()) return;
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+            const ctx = sharedAudioCtx;
+            if (ctx.state === 'suspended') ctx.resume();
+            const now = ctx.currentTime;
+            const tiers = paidMultiplier >= 500 ? [660, 880, 1100, 1320]
+                : paidMultiplier >= 50 ? [523, 659, 784]
+                : paidMultiplier >= 10 ? [440, 554]
+                : paidMultiplier >= 1 ? [392]
+                : [220];
+            tiers.forEach((freq, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.value = freq;
+                const t0 = now + i * 0.09;
+                gain.gain.setValueAtTime(0.0001, t0);
+                gain.gain.exponentialRampToValueAtTime(0.18, t0 + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+                osc.connect(gain).connect(ctx.destination);
+                osc.start(t0);
+                osc.stop(t0 + 0.4);
+            });
+        } catch (e) { /* أي فشل بالصوت لا يجب أن يُسقِط تجربة الإرسال إطلاقاً */ }
+    }
+
+    function escapeHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function bannerHTML(tier, maxMultiplier) {
+        return `
+            <div class="lucky-gift-banner" data-tier="${escapeHtml(tier)}">
+                <span class="lucky-gift-banner-text">🍀 هدية حظ — اربح حتى <bdi dir="ltr">×${maxMultiplier}</bdi></span>
+                <button type="button" class="lucky-gift-rules-link" data-lucky-rules="${escapeHtml(tier)}">القواعد</button>
+                <button type="button" class="lucky-gift-mute-btn" data-lucky-mute title="كتم صوت المؤثرات">
+                    <i class="fas fa-${isMuted() ? 'volume-mute' : 'volume-up'}"></i>
+                </button>
+            </div>
+        `;
+    }
+
+    function wireBannerControls(root) {
+        root.querySelectorAll('[data-lucky-rules]').forEach(btn => {
+            btn.addEventListener('click', (e) => { e.stopPropagation(); openRulesSheet(btn.dataset.luckyRules); });
+        });
+        root.querySelectorAll('[data-lucky-mute]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                setMuted(!isMuted());
+                btn.innerHTML = `<i class="fas fa-${isMuted() ? 'volume-mute' : 'volume-up'}"></i>`;
+            });
+        });
+    }
+
+    // ✅ طلب Google: الاحتمالات معلَنة قريباً جداً من نقطة الشراء، بضغطة واحدة فقط بعد التحديد
+    async function openRulesSheet(tier) {
+        const existing = document.getElementById('lucky-gift-rules-sheet');
+        if (existing) existing.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'lucky-gift-rules-sheet';
+        wrap.className = 'lucky-gift-rules-overlay';
+        wrap.innerHTML = `
+            <div class="lucky-gift-rules-card">
+                <button type="button" class="lucky-gift-rules-close" aria-label="إغلاق">&times;</button>
+                <h3>نسب وردة الحظ 🍀</h3>
+                <div class="lucky-gift-rules-body">
+                    <div class="lucky-gift-rules-loading"><i class="fas fa-spinner fa-spin"></i></div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(wrap);
+        wrap.addEventListener('click', (e) => { if (e.target === wrap) wrap.remove(); });
+        wrap.querySelector('.lucky-gift-rules-close').addEventListener('click', () => wrap.remove());
+
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(`/api/gifts/lucky/rules/${encodeURIComponent(tier)}`, { headers: { Authorization: `Bearer ${token}` } });
+            const json = await res.json();
+            if (!res.ok || json.status !== 'success') throw new Error(json.message || 'فشل التحميل');
+            const { odds, perWinCap, dailyWinCap, hostPct } = json.data;
+            wrap.querySelector('.lucky-gift-rules-body').innerHTML = `
+                <p>كل إرسال: ${Math.round(hostPct * 100)}٪ ألماس للمضيف دائماً، ولك فرصة ربح كوينز بالمضاعفات التالية.
+                أقصى ربح في المرة ${perWinCap.toLocaleString('en-US')}، وفي اليوم ${dailyWinCap.toLocaleString('en-US')}.
+                الكوينز الرابحة تُصرف هدايا ولا تُسحب نقداً.</p>
+                <table class="lucky-gift-rules-table"><tbody>
+                    ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td>${o.probability}٪</td></tr>`).join('')}
+                </tbody></table>
+                <p class="lucky-gift-rules-note">للبالغين 18+ فقط.</p>
+            `;
+        } catch (e) {
+            wrap.querySelector('.lucky-gift-rules-body').innerHTML = `<p class="lucky-gift-rules-error">تعذّر تحميل القواعد الآن</p>`;
+        }
+    }
+
+    // ✅ تدرّج المؤثرات الأربعة بالمواصفة بالضبط — container هو عنصر نسبي (position:relative)
+    // يُستخدَم كمرجع لتموضع العناصر المُطلَقة (floats/بانر/جائزة كبرى) فوقه
+    function showResultEffect(container, result) {
+        if (!container) return;
+        const m = result.paidMultiplier ?? result.multiplier ?? 0;
+        const win = result.winAmount || 0;
+        playLuckySound(m);
+
+        const fx = document.createElement('div');
+        fx.className = 'lucky-fx-layer';
+        container.appendChild(fx);
+        const cleanup = () => fx.remove();
+
+        if (m === 0) {
+            fx.innerHTML = `<div class="lucky-fx-float lucky-fx-zero">حظ أوفر 🍀</div>`;
+            setTimeout(cleanup, 1300);
+            return;
+        }
+        if (m <= 5) {
+            fx.innerHTML = `<div class="lucky-fx-float"><bdi dir="ltr">+${win.toLocaleString('en-US')} 🪙</bdi></div>`;
+            setTimeout(cleanup, 1300);
+            return;
+        }
+        if (m === 10) {
+            fx.innerHTML = `<div class="lucky-fx-mid"><b dir="ltr">×10</b><span>ربحت <bdi dir="ltr">${win.toLocaleString('en-US')} 🪙</bdi></span></div>`;
+            if (window.confetti) window.confetti({ particleCount: 40, spread: 55, origin: { y: 0.7 } });
+            setTimeout(cleanup, 2200);
+            return;
+        }
+        // ×50/×100/×500+: احتفال كامل — نفس التصميم، الفرق فقط بوجود شريط "كل الغرف" لـ×500+ (يُضاف من المستدعي عند jackpot)
+        fx.innerHTML = `
+            <div class="lucky-fx-jackpot">
+                <div class="lucky-fx-jtxt">${m >= 500 ? 'الجائزة الكبرى!' : 'ربح كبير!'}</div>
+                <b class="lucky-fx-jmult" dir="ltr">×${m}</b>
+                <span class="lucky-fx-jwin"><bdi dir="ltr">+${win.toLocaleString('en-US')} 🪙</bdi></span>
+            </div>
+        `;
+        if (window.confetti) {
+            window.confetti({ particleCount: 140, spread: 90, origin: { y: 0.6 }, colors: ['#fcd34d', '#f59e0b', '#a855f7'] });
+        }
+        setTimeout(cleanup, 4200);
+    }
+
+    // ✅ جملة الإعلان الموحَّدة — bdi/dir="ltr" حول "×N" تحديداً (لا الجملة كاملة) يمنع خوارزمية
+    // Unicode Bidi من قلب ترتيب الرمز والرقم بصرياً داخل سياق عربي محيط (مشكلة تظهر حتى بنص
+    // عادي textContent، لا الهيكلة وحدها — راجع تعليق <bdi dir="ltr"> المشابه بـapp.js)
+    function luckyResultLineHTML({ senderUsername, multiplier, giftName, winAmount }) {
+        return `🍀 ${escapeHtml(senderUsername)} ربح <bdi dir="ltr">×${multiplier}</bdi> من ${escapeHtml(giftName)} (<bdi dir="ltr">${(winAmount || 0).toLocaleString('en-US')}</bdi> كوينز)`;
+    }
+
+    // ✅ سطر ذهبي بدردشة الغرفة (×10 فصاعداً) — عنصر مستقل خفيف، لا يمر عبر appendRoomChatMessage
+    // (تلك تتوقّع رسالة مستخدم حقيقية بمُرسِل كامل؛ هذا إشعار نظام لا مُرسِل له)
+    function appendRoomChatLuckyLine(box, payload) {
+        if (!box) return;
+        const el = document.createElement('div');
+        el.className = 'room-chat-message lucky-gift-chat-line';
+        el.innerHTML = luckyResultLineHTML(payload);
+        box.appendChild(el);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    // ✅ بانر علوي داخل الغرفة الحالية فقط (×50/×100) — عائم بالأعلى، يختفي من تلقاء نفسه
+    function showTopRoomBanner(payload) {
+        const el = document.createElement('div');
+        el.className = 'lucky-gift-top-room-banner';
+        el.innerHTML = luckyResultLineHTML(payload);
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 4500);
+    }
+
+    // ✅ شريط يمر بكل الغرف/الشاشة (×500+) — عائم فوق كل شيء بصرف النظر عن الشاشة الحالية
+    function showGlobalMarquee(payload) {
+        const el = document.createElement('div');
+        el.className = 'lucky-gift-global-marquee';
+        el.innerHTML = `<span>📣 ${escapeHtml(payload.senderUsername)} ربح <bdi dir="ltr">×${payload.multiplier}</bdi> من وردة الحظ!</span>`;
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 6200);
+    }
+
+    window.LuckyGiftUI = {
+        bannerHTML, wireBannerControls, openRulesSheet, showResultEffect,
+        appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound
+    };
+})();

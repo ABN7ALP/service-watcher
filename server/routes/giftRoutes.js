@@ -1,6 +1,7 @@
 const express = require('express');
 const giftController = require('../controllers/giftController');
 const customGiftController = require('../controllers/customGiftController');
+const luckyGiftController = require('../controllers/luckyGiftController');
 const authMiddleware = require('../middleware/authMiddleware');
 const { customGiftUpload } = require('../utils/cloudinary');
 const { financialLimiter } = require('../middleware/globalMiddleware');
@@ -19,5 +20,8 @@ router.get('/user/:userId/summary', giftController.getUserGiftsSummary);
 router.get('/user/:userId/contributors', giftController.getUserContributors);
 router.post('/send-public', giftController.sendPublicGift);
 router.post('/send-batch', giftController.sendGiftBatch);
+// ✅ feat/lucky-gifts: مسار الحظ مستقل عن /send العادي — راجع luckyGiftController
+router.get('/lucky/rules/:tier', luckyGiftController.getLuckyGiftRules);
+router.post('/lucky/send', financialLimiter, luckyGiftController.sendLuckyGift);
 
 module.exports = router;

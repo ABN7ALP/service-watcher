@@ -137,4 +137,8 @@ router.get('/settings', adminController.getSystemSettings);
 router.post('/settings', adminController.updateSystemSettings);
 router.post('/settings/sham-cash-help-image/:slot', receiptUpload, adminController.uploadShamCashHelpImage);
 
+// ✅ feat/lucky-gifts
+router.post('/lucky-gift/tiers', adminController.updateLuckyGiftTiers);
+router.post('/lucky-gift/pool/:tier/seed', adminController.seedLuckyGiftPool);
+
 module.exports = router;
