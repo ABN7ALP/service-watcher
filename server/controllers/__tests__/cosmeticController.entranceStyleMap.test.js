@@ -1,8 +1,9 @@
 // ملف: cosmeticController.entranceStyleMap.test.js
 // 🛡️ feat/entrance-styles: getEntranceStyleMap تحلّ User.activeEntranceCosmeticClass (سلسلة
-// فقط) إلى style حقيقي يقود المُصيِّر المشترك بالعميل — نفس أسلوب جلسة الاختبار المتَّبع بهذا
-// المشروع (jest.spyOn على ثوابت Mongoose الحقيقية، لا mongodb-memory-server). كاش الذاكرة (دقيقة)
-// يُختبَر هنا مباشرة: استعلام واحد فقط لعدة نداءات متتالية، وإبطال فوري عبر invalidateEntranceStyleCache
+// فقط) إلى {style,frame,ornament} حقيقية تقود المُصيِّر المشترك + applyBubbleFrameStyle بالعميل —
+// نفس أسلوب جلسة الاختبار المتَّبع بهذا المشروع (jest.spyOn على ثوابت Mongoose الحقيقية، لا
+// mongodb-memory-server). كاش الذاكرة (دقيقة) يُختبَر هنا مباشرة: استعلام واحد فقط لعدة نداءات
+// متتالية، وإبطال فوري عبر invalidateEntranceStyleCache
 const CosmeticItem = require('../../models/CosmeticItem');
 const cosmeticController = require('../cosmeticController');
 
@@ -18,14 +19,17 @@ describe('getEntranceStyleMap — خريطة cssClass→style بالذاكرة',
         cosmeticController.invalidateEntranceStyleCache();
     });
 
-    test('يبني الخريطة من عناصر إعلان الدخول التي لها style مُحدَّد فقط', async () => {
+    test('يبني الخريطة من كل عناصر إعلان الدخول — style/frame/ornament معاً، null لِما لم يُحدَّد', async () => {
         const findSpy = jest.spyOn(CosmeticItem, 'find').mockReturnValue(chainable([
-            { cssClass: 'cosmetic-entrance-welcome', style: 'bronze' },
-            { cssClass: 'shop-silver', style: 'silver' }
+            { cssClass: 'cosmetic-entrance-welcome', style: 'bronze', frame: null, ornament: null },
+            { cssClass: 'shop-silver', style: 'silver', frame: { url: 'https://res.cloudinary.com/x/image/upload/f.png' }, ornament: null }
         ]));
         const map = await cosmeticController.getEntranceStyleMap();
-        expect(map).toEqual({ 'cosmetic-entrance-welcome': 'bronze', 'shop-silver': 'silver' });
-        expect(findSpy).toHaveBeenCalledWith({ type: 'entrance', style: { $ne: null } });
+        expect(map).toEqual({
+            'cosmetic-entrance-welcome': { style: 'bronze', frame: null, ornament: null },
+            'shop-silver': { style: 'silver', frame: { url: 'https://res.cloudinary.com/x/image/upload/f.png' }, ornament: null }
+        });
+        expect(findSpy).toHaveBeenCalledWith({ type: 'entrance' });
     });
 
     test('نداءات متتالية ضمن نافذة الكاش (دقيقة) تستخدم استعلاماً واحداً فقط', async () => {

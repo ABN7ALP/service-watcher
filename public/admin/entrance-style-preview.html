@@ -24,7 +24,10 @@
         <div class="ep-fly-layer" id="epFlyLayer"></div>
         <div class="ep-slot" id="epSlot"></div>
     </div>
-<!-- ✅ خارجي عمداً — CSP الحقيقية (script-src بلا 'unsafe-inline') تمنع أي <script> مضمَّن هنا -->
+<!-- ✅ خارجي عمداً — CSP الحقيقية (script-src بلا 'unsafe-inline') تمنع أي <script> مضمَّن هنا.
+     applyBubbleFrameStyle (bubble-frame-render.js) مطلوبة هنا أيضاً الآن — صورة إطار حقيقية
+     مُرفَقة بالمعاينة تُطبَّق بنفس الدالة المشتركة بالضبط، لا نسخة ثانية -->
+<script src="/js/bubble-frame-render.js"></script>
 <script src="/js/entrance-banner-render.js"></script>
 <script src="entrance-style-preview.js"></script>
 </body>

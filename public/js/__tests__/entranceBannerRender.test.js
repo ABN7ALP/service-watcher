@@ -44,6 +44,18 @@ describe('renderEntranceBannerInnerHTML — بنية الشريط الداخلي
         expect(html.indexOf('</bdi>')).toBeLessThan(html.indexOf('entrance-banner-lv'));
     });
 
+    test('nameOverrideHtml (الكابل) يستبدل سطر الاسم بالكامل — لا bdi/شارة مستوى مزدوجة', () => {
+        const html = renderEntranceBannerInnerHTML({
+            style: 'cp',
+            nameOverrideHtml: '<bdi>أ</bdi> و <bdi>ب</bdi>',
+            levelLabel: 'Lv5', // ✅ يُتجاهَل تماماً حين يحضر nameOverrideHtml — لا شارة مستوى لاسمين معاً
+            subtitleHtml: 'دخلا الغرفة'
+        });
+        expect(html).toContain('<span class="entrance-banner-name"><bdi>أ</bdi> و <bdi>ب</bdi></span>');
+        expect(html).not.toContain('entrance-banner-lv');
+        expect(html).toContain('دخلا الغرفة');
+    });
+
     test('بلا levelLabel لا تظهر شارة المستوى إطلاقاً', () => {
         const html = renderEntranceBannerInnerHTML({ style: 'basic', usernameSafe: 'فلان' });
         expect(html).not.toContain('entrance-banner-lv');

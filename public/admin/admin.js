@@ -1742,7 +1742,11 @@ class AdminDashboard {
 
                         <div id="csBubbleFrameSection">
                             <hr style="border-color:#2a2f45;">
-                            <h4 style="margin:0 0 8px;font-size:13px;color:#9ca3af;">إطار صورة للفقاعة (اختياري — فوق العنصر أعلاه)</h4>
+                            <h4 style="margin:0 0 8px;font-size:13px;color:#9ca3af;" id="csFrameSectionTitle">إطار صورة (اختياري — فوق العنصر أعلاه)</h4>
+                            <!-- ✅ مراجعة الأدمن: الدخوليات صورة قابلة للتمديد كالفقاعات بالضبط الآن (لا
+                                 تدرّج CSS مسطَّح) — حقول الإطار أسفله مشتركة لكلا النوعين، فقط معاينة
+                                 الفقاعة (محاكاة سطر دردشة) تظهر لفقاعة فقط؛ معاينة الدخول الحيّة أعلاه
+                                 (csEntrancePreviewFrame) تستقبل نفس الحقول حين النوع إعلان دخول -->
                             <iframe src="/admin/bubble-frame-preview.html" id="csBubblePreviewFrame" style="width:100%;height:220px;border:0;border-radius:10px;background:#0e0918;margin-bottom:10px;" title="معاينة حيّة لفقاعة مؤطَّرة"></iframe>
 
                             <div class="form-group"><label>صورة الإطار (png/gif/webp، حتى 4MB)</label>
@@ -1811,14 +1815,20 @@ class AdminDashboard {
             </div>
         `);
 
-        // ✅ قسم الإطار يظهر فقط لعنصر فقاعة دردشة — لا معنى له لإعلان دخول (CSS فقط دوماً)
+        // 🛡️ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"): حقول الإطار (bubbleSection) مشتركة
+        // الآن لكلا النوعين — فقط معاينة الفقاعة (محاكاة سطر دردشة) خاصة بالفقاعة؛ معاينة الدخول
+        // الحيّة (entrancePreviewSection) تستقبل نفس حقول الإطار حين النوع إعلان دخول
         const bubbleSection = modal.querySelector('#csBubbleFrameSection');
+        const bubblePreviewOnly = modal.querySelector('#csBubblePreviewFrame');
+        const frameSectionTitle = modal.querySelector('#csFrameSectionTitle');
         const styleGroup = modal.querySelector('#csStyleGroup');
         const entrancePreviewSection = modal.querySelector('#csEntrancePreviewSection');
         const typeSelect = modal.querySelector('#csType');
         const toggleByType = () => {
             const isEntrance = typeSelect.value === 'entrance';
-            bubbleSection.style.display = isEntrance ? 'none' : '';
+            bubbleSection.style.display = '';
+            bubblePreviewOnly.style.display = isEntrance ? 'none' : '';
+            frameSectionTitle.textContent = isEntrance ? 'إطار صورة لإعلان الدخول (اختياري — بديل التدرّج أعلاه)' : 'إطار صورة للفقاعة (اختياري — فوق العنصر أعلاه)';
             styleGroup.style.display = isEntrance ? '' : 'none';
             entrancePreviewSection.style.display = isEntrance ? '' : 'none';
         };
@@ -1834,12 +1844,19 @@ class AdminDashboard {
         });
 
         // ✅ نفس نمط pushLivePreview بإطارات الفقاعة أسفله — iframe من نفس الأصل، نداء
-        // window.epApplyLive مباشرة بلا postMessage (راجع entrance-style-preview.html/.js)
+        // window.epApplyLive مباشرة بلا postMessage (راجع entrance-style-preview.html/.js).
+        // buildLiveFrameConfig (مُعرَّفة أسفله، بعد readBubbleFrameFields) تُستدعى هنا بالإغلاق
+        // (closure) فقط عند إطلاق الحدث فعلياً — بعد أن ينتهي تنفيذ هذي الدالة بالكامل أصلاً
         const entrancePreviewFrame = modal.querySelector('#csEntrancePreviewFrame');
         let entrancePreviewReady = false;
         const pushEntrancePreview = () => {
             if (!entrancePreviewReady || !entrancePreviewFrame.contentWindow?.epApplyLive) return;
-            entrancePreviewFrame.contentWindow.epApplyLive({ style: modal.querySelector('#csStyle').value || 'basic' });
+            const liveFrame = buildLiveFrameConfig();
+            entrancePreviewFrame.contentWindow.epApplyLive({
+                style: modal.querySelector('#csStyle').value || 'basic',
+                frame: liveFrame?.frame || null,
+                ornament: liveFrame?.ornament || null
+            });
         };
         entrancePreviewFrame.addEventListener('load', () => { entrancePreviewReady = true; pushEntrancePreview(); });
         modal.querySelector('#csStyle').addEventListener('change', pushEntrancePreview);
@@ -1894,33 +1911,40 @@ class AdminDashboard {
         let liveFrameObjectUrl = null, liveOrnamentObjectUrl = null;
         const previewFrame = modal.querySelector('#csBubblePreviewFrame');
         let previewReady = false;
-        const pushLivePreview = () => {
-            if (!previewReady || !previewFrame.contentWindow?.bfApplyLive) return;
+        // ✅ مراجعة الأدمن: مصدر واحد لبناء {frame,ornament} الحيّ تستخدمه معاينتا الفقاعة والدخول
+        // معاً (pushLivePreview/pushEntrancePreview) — لا نسخة ثانية ولا احتمال انحراف بينهما
+        const buildLiveFrameConfig = () => {
             const frameUrl = liveFrameObjectUrl || fr.url || '';
-            if (!frameUrl) { previewFrame.contentWindow.bfApplyLive({}); return; }
+            if (!frameUrl) return null;
             const f = readBubbleFrameFields();
-            previewFrame.contentWindow.bfApplyLive({
+            return {
                 frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset },
                 ornament: (liveOrnamentObjectUrl || orn.url) ? {
                     url: liveOrnamentObjectUrl || orn.url,
                     anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY
                 } : null,
                 reserveTop: f.reserveTop
-            });
+            };
         };
+        const pushLivePreview = () => {
+            if (!previewReady || !previewFrame.contentWindow?.bfApplyLive) return;
+            const live = buildLiveFrameConfig();
+            previewFrame.contentWindow.bfApplyLive(live || {});
+        };
+        const pushActivePreview = () => { pushLivePreview(); pushEntrancePreview(); };
         previewFrame.addEventListener('load', () => { previewReady = true; pushLivePreview(); });
-        bubbleSection.querySelectorAll('input:not([type=file]), select').forEach(inp => inp.addEventListener('input', pushLivePreview));
+        bubbleSection.querySelectorAll('input:not([type=file]), select').forEach(inp => inp.addEventListener('input', pushActivePreview));
 
         let frameFile = null, ornamentFile = null;
         modal.querySelector('#csFrameFile').addEventListener('change', (e) => {
             frameFile = e.target.files[0] || null;
             liveFrameObjectUrl = frameFile ? URL.createObjectURL(frameFile) : null;
-            pushLivePreview();
+            pushActivePreview();
         });
         modal.querySelector('#csOrnamentFile').addEventListener('change', (e) => {
             ornamentFile = e.target.files[0] || null;
             liveOrnamentObjectUrl = ornamentFile ? URL.createObjectURL(ornamentFile) : null;
-            pushLivePreview();
+            pushActivePreview();
         });
 
         modal.querySelector('#saveCosmeticBtn').addEventListener('click', async () => {
@@ -1946,10 +1970,11 @@ class AdminDashboard {
                 videoUrl: type === 'entrance' ? (modal.querySelector('#csVideoUrl').value.trim() || null) : null,
                 videoAlpha: type === 'entrance' ? modal.querySelector('#csVideoAlpha').checked : false
             };
-            // ✅ frame/ornament تُرسَلان فقط لعنصر فقاعة — url الحالي (لو وُجد ولا ملف جديد
-            // مُختار) يُعاد كما هو كي لا يضيع عند تعديل حقول أخرى فقط؛ الخادم يستبدله بالرابط
-            // الجديد تلقائياً لو frameFile/ornamentFile مرفوعان فعلياً (راجع adminController.saveCosmetic)
-            if (type === 'bubble') {
+            // 🛡️ مراجعة الأدمن: frame/ornament تُرسَلان الآن لكلا النوعين (الدخوليات صورة قابلة
+            // للتمديد كالفقاعات بالضبط) — url الحالي (لو وُجد ولا ملف جديد مُختار) يُعاد كما هو
+            // كي لا يضيع عند تعديل حقول أخرى فقط؛ الخادم يستبدله بالرابط الجديد تلقائياً لو
+            // frameFile/ornamentFile مرفوعان فعلياً (راجع adminController.saveCosmetic)
+            if (type === 'bubble' || type === 'entrance') {
                 const f = readBubbleFrameFields();
                 // ✅ JSON.stringify يُسقِط مفاتيح undefined تلقائياً — scale/minWidth/pad الفارغة
                 // (لم تُملأ بالنموذج) لا تصل الخادم إطلاقاً، فيبقى مخطط Mongoose (default:undefined)

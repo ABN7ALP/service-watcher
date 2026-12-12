@@ -2804,18 +2804,30 @@ socket.on('refreshBlockData', async () => {
                         // التكرار (دقيقتان لكل غرفة+مستخدم) كي لا يُزعج دخول متكرر سريع بإعادة الاتصال
                         const fanClubEntrance = (badge && badge.active && badge.level >= ENTRANCE_ANNOUNCE_MIN_LEVEL && canAnnounce) ? badge : null;
                         // 🛡️ feat/entrance-styles: نمط الدخول الموحَّد يصل جاهزاً الآن (style/clubTier/
-                        // markText) بدل cssClass خام يُفسِّره العميل — نادي المعجبين فوق style:'club'
-                        // (لون الشريط يتبع مستوى النادي: ذهبي/بلاتيني/أسطوري)، وإلا عنصر الدخول النشط
-                        // (CosmeticItem.style، مُحلَّل عبر خريطة cssClass→style المخزَّنة بالذاكرة) —
-                        // عنصر قديم بلا style محدَّد صراحة (قبل هذا الحقل) يسقط لبرونزي احتياطاً
+                        // markText/frame/ornament) بدل cssClass خام يُفسِّره العميل — نادي المعجبين فوق
+                        // style:'club' (لون الشريط الاحتياطي يتبع مستوى النادي: ذهبي/بلاتيني/أسطوري،
+                        // وصورة الإطار إن وُجدت لعنصر الكتالوج الثابت fanclub-entrance-<tier> المقابل)،
+                        // وإلا عنصر الدخول النشط (CosmeticItem.style/frame/ornament، عبر خريطة
+                        // cssClass→{style,frame,ornament} المخزَّنة بالذاكرة) — عنصر قديم بلا style
+                        // محدَّد صراحة (قبل هذا الحقل) يسقط لبرونزي احتياطاً. applyBubbleFrameStyle
+                        // بالعميل تستخدم frame/ornament مباشرة (نفس دالة إطارات الفقاعة بالضبط)، وstyle
+                        // يبقى فقط للسلوك (جزيئات/هالة الملكي) + الاحتياط البصري حين لا توجد صورة إطار
                         let entranceStyle = null;
                         if (fanClubEntrance) {
                             const clubTier = fanClubEntrance.level >= LEGEND_FRAME_MIN_LEVEL ? 'legend'
                                 : fanClubEntrance.level >= EXCLUSIVE_GIFT_MIN_LEVEL ? 'platinum' : 'gold';
-                            entranceStyle = { style: 'club', clubTier, markText: clubTier === 'legend' ? '✦✦ أسطورة النادي' : '✦' };
+                            const clubItem = entranceStyleMap[`fanclub-entrance-${clubTier}`] || null;
+                            entranceStyle = {
+                                style: 'club', clubTier, markText: clubTier === 'legend' ? '✦✦ أسطورة النادي' : '✦',
+                                frame: clubItem?.frame || null, ornament: clubItem?.ornament || null
+                            };
                         } else if (canAnnounce && cosmeticUser?.activeEntranceCosmeticClass
                             && isCosmeticActive(cosmeticUser.activeEntranceCosmeticExpiresAt)) {
-                            entranceStyle = { style: entranceStyleMap[cosmeticUser.activeEntranceCosmeticClass] || 'bronze', clubTier: null, markText: null };
+                            const item = entranceStyleMap[cosmeticUser.activeEntranceCosmeticClass] || null;
+                            entranceStyle = {
+                                style: item?.style || 'bronze', clubTier: null, markText: null,
+                                frame: item?.frame || null, ornament: item?.ornament || null
+                            };
                         }
                         socket.to(`room-chat-${roomId}`).emit('user-entered-room', {
                             roomId,

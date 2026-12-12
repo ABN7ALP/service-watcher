@@ -2818,10 +2818,15 @@ document.addEventListener('DOMContentLoaded', () => {
         getGiftStageOverlay();
         const slot = document.getElementById('gift-stage-join-slot');
         if (!slot) { roomEntranceToastShowing = false; return; }
-        const subtitleHtml = payload.style === 'cp' && payload.partnerUsername
-            ? `${escapeHtml(gfxTruncateStageName(payload.username || '', 10))} و ${escapeHtml(gfxTruncateStageName(payload.partnerUsername, 10))} دخلا الغرفة`
-            : `دخل الغرفة`;
-        const usernameSafe = payload.style === 'cp' && payload.partnerUsername ? '' : escapeHtml(gfxTruncateStageName(payload.username || '', 12));
+        // 🛡️ مراجعة الأدمن: الكابل كان سطراً واحداً ممزوجاً فيفيض ويُقَصّ — الآن نفس ميزانية
+        // السطرين الحالية (اسم + سطر فرعي) تُعاد توظيفها: السطر الأول كلا الاسمين (كل مُقصوص
+        // بنفس الدالة المشتركة ومعزول بـ<bdi> خاصة)، الثاني "دخلا الغرفة" ثابتاً — لا فيض ولا قصّ أبداً
+        const isCp = payload.style === 'cp' && payload.partnerUsername;
+        const nameOverrideHtml = isCp
+            ? `<bdi>${escapeHtml(gfxTruncateStageName(payload.username || '', 10))}</bdi> و <bdi>${escapeHtml(gfxTruncateStageName(payload.partnerUsername, 10))}</bdi>`
+            : null;
+        const subtitleHtml = isCp ? 'دخلا الغرفة' : 'دخل الغرفة';
+        const usernameSafe = isCp ? '' : escapeHtml(gfxTruncateStageName(payload.username || '', 12));
         const wrap = document.createElement('div');
         wrap.className = 'room-entrance-toast-wrap';
         wrap.innerHTML = `
@@ -2830,6 +2835,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     style: payload.style,
                     avatarHtml: avatarHTML({ src: payload.profileImage, wrapStyle: '--size:30px' }),
                     usernameSafe,
+                    nameOverrideHtml,
                     levelLabel: payload.clubTier
                         ? (payload.clubTier === 'legend' ? 'أسطوري' : payload.clubTier === 'platinum' ? 'بلاتيني' : 'ذهبي')
                         : (payload.level ? `Lv${escapeHtml(String(payload.level))}` : ''),
@@ -2839,6 +2845,14 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             ${entranceParticlesLayerHTML(payload.style)}
         `;
+        // 🛡️ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"): صورة إطار حقيقية (frame.url) —
+        // نفس applyBubbleFrameStyle التي تُطبَّق على فقاعة الدردشة بالضبط (bubble-frame-render.js)،
+        // تُطبَّق هنا على الحبّة نفسها (border-image + padding تحل محل التدرّج) — الصورة أولاً،
+        // تدرّج CSS احتياطي فقط حين لا توجد (entranceTierClass أعلاه). الحركة (الانزلاق/اللمعة/
+        // الجزيئات/هالة الملكي) تبقى بالكود دوماً بصرف النظر عن وجود صورة
+        if (payload.frame && payload.frame.url) {
+            applyBubbleFrameStyle(wrap.querySelector('.room-entrance-toast'), { frame: payload.frame, ornament: payload.ornament });
+        }
         slot.appendChild(wrap);
         if (payload.style === 'royal') gfxShowRoyalEntranceEffect();
         setTimeout(() => { wrap.remove(); playNextRoomEntranceToast(); }, 3600);
@@ -10739,6 +10753,8 @@ function showXpGainAnimation(amount) {
             style: entranceStyle?.style || 'basic',
             clubTier: entranceStyle?.clubTier || null,
             markText: entranceStyle?.markText || null,
+            frame: entranceStyle?.frame || null,
+            ornament: entranceStyle?.ornament || null,
             partnerUsername: entranceStyle?.style === 'cp' ? partnerUsername : null,
             isPlain: !entranceStyle || entranceStyle.style === 'basic'
         });

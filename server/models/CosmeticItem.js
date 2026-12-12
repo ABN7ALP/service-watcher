@@ -128,10 +128,12 @@ const cosmeticItemSchema = new mongoose.Schema({
     // المالكون الحاليون فقاعتهم المُفعَّلة فوراً (raw frame.url/ornament تبقى موجودة، تستمر
     // بالرسم بالدردشة حتى انتهاء صلاحية ownedCosmetics الخاصة بهم — راجع getBubbleFrames)
     deletedAt: { type: Date, default: null },
-    // ✅ feat/bubble-frames: صورة إطار (border-image) + زخرفة زاوية اختياريتان — لفقاعات
-    // (type:'bubble') فقط عملياً، لكن لا قيد enum صريح هنا (مصدرا الحالتين مستقلّان تماماً،
-    // وelement.entrance الحالي CSS فقط دوماً فلا يصل frame أبداً بالممارسة). default:undefined
-    // يمنع Mongoose من إنشاء كائن فرعي فارغ تلقائياً لأي عنصر لم يُحدَّد له إطار إطلاقاً
+    // ✅ feat/bubble-frames + feat/entrance-styles (مراجعة الأدمن: "الدخوليات صورة لا CSS مسطَّح"):
+    // صورة إطار (border-image) + زخرفة زاوية اختياريتان — لكلا النوعين الآن (applyBubbleFrameStyle
+    // المشتركة بـbubble-frame-render.js تُطبَّق على الفقاعة وعلى شريط الدخول معاً بالضبط). style
+    // الخاص بالدخول يبقى سلوكاً فقط (جزيئات/هالة ملكي) عند وجود frame، واحتياطاً بصرياً (تدرّج
+    // CSS) فقط حين لا توجد صورة إطار. default:undefined يمنع Mongoose من إنشاء كائن فرعي فارغ
+    // تلقائياً لأي عنصر لم يُحدَّد له إطار إطلاقاً
     frame: { type: frameSchema, default: undefined },
     ornament: { type: ornamentSchema, default: undefined },
     reserveTop: { type: Number, min: 0, max: 60, default: 0 }

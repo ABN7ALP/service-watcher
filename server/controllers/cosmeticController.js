@@ -189,18 +189,22 @@ exports.equip = async (req, res) => {
 
 // 🛡️ feat/entrance-styles: cssClass → style (نادولية الدخول فقط) — نفس فلسفة خريطة frames
 // أعلاه (getBubbleFrames) لكن بكاش بالذاكرة (دقيقة واحدة) بدل استعلام بكل دخول غرفة؛ socketService
-// يستخدمها لحلّ User.activeEntranceCosmeticClass المخزَّن (سلسلة فقط) إلى style حقيقي يقود
-// المُصيِّر المشترك. invalidateEntranceStyleCache يُستدعى من adminController فور حفظ/حذف عنصر
-// دخول كي لا ينتظر الأدمن دقيقة كاملة ليرى تعديله بالغرفة الحقيقية
+// يستخدمها لحلّ User.activeEntranceCosmeticClass المخزَّن (سلسلة فقط) إلى {style,frame,ornament}
+// حقيقية تقود المُصيِّر المشترك + applyBubbleFrameStyle معاً. invalidateEntranceStyleCache يُستدعى
+// من adminController فور حفظ/حذف عنصر دخول كي لا ينتظر الأدمن دقيقة كاملة ليرى تعديله بالغرفة
+// الحقيقية. 🛡️ مراجعة الأدمن: frame/ornament يصلان الآن أيضاً (لا style فقط) — الدخوليات صورة
+// قابلة للتمديد كالفقاعات بالضبط، لا تدرّج CSS مسطَّح؛ style يبقى فقط للسلوك (جزيئات/هالة الملكي)
 let entranceStyleMapCache = null;
 let entranceStyleMapCacheAt = 0;
 const ENTRANCE_STYLE_MAP_TTL_MS = 60 * 1000;
 async function getEntranceStyleMap() {
     const now = Date.now();
     if (entranceStyleMapCache && (now - entranceStyleMapCacheAt) < ENTRANCE_STYLE_MAP_TTL_MS) return entranceStyleMapCache;
-    const items = await CosmeticItem.find({ type: 'entrance', style: { $ne: null } }).select('cssClass style');
+    const items = await CosmeticItem.find({ type: 'entrance' }).select('cssClass style frame ornament');
     const map = {};
-    items.forEach(it => { map[it.cssClass] = it.style; });
+    items.forEach(it => {
+        map[it.cssClass] = { style: it.style || null, frame: it.frame || null, ornament: it.ornament || null };
+    });
     entranceStyleMapCache = map;
     entranceStyleMapCacheAt = now;
     return map;

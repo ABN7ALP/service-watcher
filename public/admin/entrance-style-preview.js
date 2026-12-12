@@ -9,14 +9,20 @@
     document.getElementById('epSeats').innerHTML = Array(5).fill('<i class="ep-seat"></i>').join('');
 
     const DEMO_NAME = 'نجمة_الليل';
+    const DEMO_PARTNER = 'أمير_القلب';
     function demoData(style) {
-        if (style === 'cp') return { level: null, clubTier: null, subtitle: `${DEMO_NAME} و أمير_القلب دخلا الغرفة`, mark: null };
-        if (style === 'club') return { level: null, clubTier: 'gold', subtitle: 'دخل الغرفة', mark: '✦' };
-        return { level: style === 'royal' ? 40 : style === 'gold' ? 24 : style === 'silver' ? 15 : style === 'bronze' ? 8 : 3, clubTier: null, subtitle: 'دخل الغرفة', mark: null };
+        if (style === 'cp') return { level: null, clubTier: null, nameOverride: `<bdi>${DEMO_NAME}</bdi> و <bdi>${DEMO_PARTNER}</bdi>`, subtitle: 'دخلا الغرفة', mark: null };
+        if (style === 'club') return { level: null, clubTier: 'gold', nameOverride: null, subtitle: 'دخل الغرفة', mark: '✦' };
+        return { level: style === 'royal' ? 40 : style === 'gold' ? 24 : style === 'silver' ? 15 : style === 'bronze' ? 8 : 3, clubTier: null, nameOverride: null, subtitle: 'دخل الغرفة', mark: null };
     }
 
+    // ✅ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"): cfg.frame (أُدخِلت بلوحة التحكم أو
+    // مُختارة بالملف) تُطبَّق بنفس applyBubbleFrameStyle المشتركة — طابقاً تماماً لما سيراه
+    // المستخدم بالغرفة الحقيقية (نفس الدالة، لا تقريب يدوي)
     window.epApplyLive = function (cfg) {
         const style = (cfg && cfg.style) || 'basic';
+        const frame = cfg && cfg.frame;
+        const ornament = cfg && cfg.ornament;
         const slot = document.getElementById('epSlot');
         const flyLayer = document.getElementById('epFlyLayer');
         slot.innerHTML = '';
@@ -30,7 +36,8 @@
                 ${renderEntranceBannerInnerHTML({
                     style,
                     avatarHtml: `<span class="avatar ava-init" style="--size:30px;--avi-bg:#7c3aed"><span class="avatar__initial">${DEMO_NAME[0]}</span></span>`,
-                    usernameSafe: style === 'cp' ? '' : DEMO_NAME,
+                    usernameSafe: d.nameOverride ? '' : DEMO_NAME,
+                    nameOverrideHtml: d.nameOverride,
                     levelLabel: d.level ? `Lv${d.level}` : (d.clubTier ? 'ذهبي' : ''),
                     subtitleHtml: d.subtitle,
                     markHtml: d.mark ? `<b class="room-entrance-toast-mark">${d.mark}</b> ` : ''
@@ -38,6 +45,9 @@
             </div>
             ${entranceParticlesLayerHTML(style)}
         `;
+        if (frame && frame.url) {
+            applyBubbleFrameStyle(wrap.querySelector('.room-entrance-toast'), { frame, ornament });
+        }
         slot.appendChild(wrap);
 
         if (style === 'royal') {

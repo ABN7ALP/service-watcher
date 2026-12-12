@@ -50,18 +50,23 @@ function entranceParticlesHTML(style) {
     return '';
 }
 
-// ✅ محتوى .room-entrance-toast الداخلي فقط — الصنف الخارجي عبر entranceTierClass أعلاه.
-// avatarHtml/usernameSafe/subtitleHtml/markHtml جميعها HTML جاهزة (مُفلترة مسبقاً من المستدعي)
-function renderEntranceBannerInnerHTML({ style, avatarHtml, usernameSafe, levelLabel, subtitleHtml, markHtml }) {
+// ✅ محتوى .room-entrance-toast الداخلي فقط — الصنف الخارجي عبر entranceTierClass أعلاه، والإطار
+// المصوَّر (إن وُجد) عبر applyBubbleFrameStyle المشتركة (bubble-frame-render.js) من المستدعي —
+// هذا الملف لا يلمس border-image/padding إطلاقاً، فقط البنية النصية/الجزيئات.
+// avatarHtml/usernameSafe/subtitleHtml/markHtml/nameOverrideHtml جميعها HTML جاهزة (مُفلترة
+// مسبقاً من المستدعي). nameOverrideHtml يستبدل سطر <bdi>الاسم</bdi>+الشارة بالكامل — الكابل فقط
+// (اسمان معزولان كل بـ<bdi> مستقلة، لا شارة مستوى) يستخدمه؛ غيابه يبقي السطر الافتراضي كما هو
+function renderEntranceBannerInnerHTML({ style, avatarHtml, usernameSafe, levelLabel, nameOverrideHtml, subtitleHtml, markHtml }) {
     const st = ENTRANCE_STYLES.includes(style) ? style : 'basic';
     const wing = st === 'royal'
         ? `<span class="entrance-wing entrance-wing-start">${ENTRANCE_WING_SVG}</span><span class="entrance-crown" aria-hidden="true">👑</span>`
         : '';
+    const nameRow = nameOverrideHtml || `<bdi>${usernameSafe || ''}</bdi>${levelLabel ? `<span class="entrance-banner-lv" dir="ltr">${levelLabel}</span>` : ''}`;
     return `
         ${wing}
         <span class="entrance-banner-av">${avatarHtml || ''}</span>
         <span class="entrance-banner-body">
-            <span class="entrance-banner-name"><bdi>${usernameSafe || ''}</bdi>${levelLabel ? `<span class="entrance-banner-lv" dir="ltr">${levelLabel}</span>` : ''}</span>
+            <span class="entrance-banner-name">${nameRow}</span>
             <small>${markHtml || ''}${subtitleHtml || ''}</small>
         </span>
     `;
