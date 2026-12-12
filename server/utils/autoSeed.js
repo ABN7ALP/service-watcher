@@ -193,20 +193,20 @@ async function seedCosmeticItemsIfMissing() {
         { type: 'bubble', name: 'المجرّة', cssClass: 'bubble-galaxy', source: 'shop', sortOrder: 8, durations: [{ days: 7, price: 4200 }, { days: 30, price: 12000 }] },
         // ✅ الترحيب — فقاعة + إعلان، تُمنحان تلقائياً 3 أيام عند التسجيل (راجع authController.register)
         { type: 'bubble', name: 'ترحيب', cssClass: 'cosmetic-bubble-welcome', source: 'welcome', sortOrder: 1, durations: [] },
-        { type: 'entrance', name: 'ترحيب بالجديد', cssClass: 'cosmetic-entrance-welcome', source: 'welcome', sortOrder: 1, durations: [] },
+        { type: 'entrance', name: 'ترحيب بالجديد', cssClass: 'cosmetic-entrance-welcome', style: 'bronze', source: 'welcome', sortOrder: 1, durations: [] },
         // ✅ نادي المعجبين — كتالوج فقط للوحة التحكم (راجع التعليق أعلى fanClubBubbleClass/
         // fanClubEntranceClass بـapp.js — المسار الحي يبقى مخصَّصاً، لا يستهلك هذي المستندات)
         { type: 'bubble', name: 'النادي الفضي', cssClass: 'fanclub-bubble-silver', source: 'fanclub', fanClubTierLevel: 5, sortOrder: 1, durations: [] },
         { type: 'bubble', name: 'النادي الذهبي', cssClass: 'fanclub-bubble-gold', source: 'fanclub', fanClubTierLevel: 9, sortOrder: 2, durations: [] },
         { type: 'bubble', name: 'النادي البلاتيني', cssClass: 'fanclub-bubble-platinum', source: 'fanclub', fanClubTierLevel: 13, sortOrder: 3, durations: [] },
         { type: 'bubble', name: 'أسطورة النادي', cssClass: 'fanclub-bubble-legend', source: 'fanclub', fanClubTierLevel: 17, sortOrder: 4, durations: [] },
-        { type: 'entrance', name: 'نادي المعجبين · ذهبي', cssClass: 'fanclub-entrance-gold', source: 'fanclub', fanClubTierLevel: 9, sortOrder: 1, durations: [] },
-        { type: 'entrance', name: 'نادي المعجبين · بلاتيني', cssClass: 'fanclub-entrance-platinum', source: 'fanclub', fanClubTierLevel: 13, sortOrder: 2, durations: [] },
-        { type: 'entrance', name: 'أسطوري', cssClass: 'fanclub-entrance-legend', source: 'fanclub', fanClubTierLevel: 17, sortOrder: 3, durations: [] },
+        { type: 'entrance', name: 'نادي المعجبين · ذهبي', cssClass: 'fanclub-entrance-gold', style: 'club', source: 'fanclub', fanClubTierLevel: 9, sortOrder: 1, durations: [] },
+        { type: 'entrance', name: 'نادي المعجبين · بلاتيني', cssClass: 'fanclub-entrance-platinum', style: 'club', source: 'fanclub', fanClubTierLevel: 13, sortOrder: 2, durations: [] },
+        { type: 'entrance', name: 'أسطوري', cssClass: 'fanclub-entrance-legend', style: 'club', source: 'fanclub', fanClubTierLevel: 17, sortOrder: 3, durations: [] },
         // ✅ الثنائي — معرَّف الآن، isActive:false (بانتظار نظام الحماة — راجع coupleBubbleClass/
         // coupleEntranceClass بـapp.js، كلتاهما تُعيدان '' دائماً حتى يُفعَّل هذا المصدر)
         { type: 'bubble', name: 'الثنائي', cssClass: 'cosmetic-bubble-couple', source: 'couple', sortOrder: 1, durations: [], isActive: false },
-        { type: 'entrance', name: 'الثنائي', cssClass: 'cosmetic-entrance-couple', source: 'couple', sortOrder: 1, durations: [], isActive: false }
+        { type: 'entrance', name: 'الثنائي', cssClass: 'cosmetic-entrance-couple', style: 'cp', source: 'couple', sortOrder: 1, durations: [], isActive: false }
     ];
     // 🛡️ تُدرِج فقط ما هو ناقص فعلاً (findOne بالاسم+النوع معاً — "الثنائي" اسم مشترك بين
     // bubble/entrance) — لا تلمس أي عنصر موجود أصلاً

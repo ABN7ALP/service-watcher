@@ -2779,7 +2779,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // =====================================================
     // ✅ feat/room-notice-lanes-v2: نظام إشعار دخول واحد موحَّد لكل انضمام — عادي (صنف افتراضي
     // محايد) أو مُميَّز (نادي معجبين/كوزمتك دخول مُعادن، أولوية الفئة: نادي → ثنائي → متجر →
-    // ترحيب، مُحسومة سلفاً بالخادم عبر fanClubEntrance/entranceCosmeticClass — راجع
+    // ترحيب، مُحسومة سلفاً بالخادم عبر fanClubEntrance/entranceStyle (راجع feat/entrance-styles) — راجع
     // socket.on('user-entered-room') أسفل الملف). فتحة واحدة (#gift-stage-join-slot، أسفل منطقة
     // شرائط الهدايا مباشرة ولا تتقاطعان أبداً — راجع gfxPositionLaneZone)، طابور حقيقي أقصاه 3
     // (الزائد العادي يُسقَط بصمت؛ انضمام مميَّز جديد والطابور ممتلئ يُسقِط أقدم عادي منتظر ليفسح
@@ -2792,11 +2792,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let roomEntranceToastQueue = [];
     let roomEntranceToastShowing = false;
     const roomEntranceRecentUsers = new Map(); // userId -> آخر وقت ظهور له — لا تكرار بإعادة اتصال سريعة
-    function fanClubTierToToastClass(level) {
-        if (level >= FANCLUB_PERK_LEVEL.legendFrame) return 'cosmetic-entrance-legend';
-        if (level >= FANCLUB_PERK_LEVEL.exclusiveGift) return 'cosmetic-entrance-platinum';
-        return 'cosmetic-entrance-gold';
-    }
     // ✅ طلب صريح: طابور ممتلئ (3) + انضمام عادي جديد → يُسقَط بصمت (لا يُزاحم أي شيء مميَّز
     // منتظر أبداً). طابور ممتلئ + انضمام مميَّز جديد → يُسقِط أقدم انضمام عادي منتظر (لو وُجد)
     // ليفسح له مكاناً؛ لو الثلاثة المنتظرة جميعها مميَّزة فالجديد يُسقَط أيضاً (لا تضحية بمميَّز لمميَّز)
@@ -2810,6 +2805,9 @@ document.addEventListener('DOMContentLoaded', () => {
         roomEntranceToastQueue.push(payload);
         if (!roomEntranceToastShowing) playNextRoomEntranceToast();
     }
+    // 🛡️ feat/entrance-styles: البنية الداخلية (bdi للاسم + شارة مستوى LTR + جزيئات الشرر/القلوب
+    // + أجنحة وتاج الملكي) تأتي الآن من entrance-banner-render.js المشترك — نفس الدالة بالضبط
+    // تستخدمها لوحة التحكم (entrance-style-preview.html) لمعاينة حيّة مطابقة تماماً للغرفة الحقيقية
     function playNextRoomEntranceToast() {
         const payload = roomEntranceToastQueue.shift();
         if (!payload) { roomEntranceToastShowing = false; return; }
@@ -2820,14 +2818,72 @@ document.addEventListener('DOMContentLoaded', () => {
         getGiftStageOverlay();
         const slot = document.getElementById('gift-stage-join-slot');
         if (!slot) { roomEntranceToastShowing = false; return; }
-        const el = document.createElement('div');
-        el.className = `room-entrance-toast ${payload.cssClass}`;
-        el.innerHTML = `
-            <span class="room-entrance-toast-av">${avatarHTML({ src: payload.profileImage, wrapStyle: '--size:30px' })}</span>
-            <span class="room-entrance-toast-text">${payload.markText ? `<b class="room-entrance-toast-mark">${escapeHtml(payload.markText)}</b> ` : ''}<b>${escapeHtml(gfxTruncateStageName(payload.username || '', 12))}</b><small>دخل الغرفة</small></span>
+        // 🛡️ مراجعة الأدمن: الكابل كان سطراً واحداً ممزوجاً فيفيض ويُقَصّ — الآن نفس ميزانية
+        // السطرين الحالية (اسم + سطر فرعي) تُعاد توظيفها: السطر الأول كلا الاسمين (كل مُقصوص
+        // بنفس الدالة المشتركة ومعزول بـ<bdi> خاصة)، الثاني "دخلا الغرفة" ثابتاً — لا فيض ولا قصّ أبداً
+        const isCp = payload.style === 'cp' && payload.partnerUsername;
+        const nameOverrideHtml = isCp
+            ? `<bdi>${escapeHtml(gfxTruncateStageName(payload.username || '', 10))}</bdi> و <bdi>${escapeHtml(gfxTruncateStageName(payload.partnerUsername, 10))}</bdi>`
+            : null;
+        const subtitleHtml = isCp ? 'دخلا الغرفة' : 'دخل الغرفة';
+        const usernameSafe = isCp ? '' : escapeHtml(gfxTruncateStageName(payload.username || '', 12));
+        const wrap = document.createElement('div');
+        wrap.className = 'room-entrance-toast-wrap';
+        wrap.innerHTML = `
+            <div class="room-entrance-toast ${entranceTierClass(payload.style, payload.clubTier)}">
+                ${renderEntranceBannerInnerHTML({
+                    style: payload.style,
+                    // ✅ مراجعة الأدمن ("الحلقة مقصوصة"): --size:100% لا رقم ثابت — تملأ .entrance-banner-av
+                    // الخارجي أياً كان مقاسه الفعلي (30px CSS الاحتياطي، 42px الملكي، أو sizePx الحلقة
+                    // المخصَّصة من applyEntranceFrameStyle) بدل صورة رمزية 30px ثابتة قد تفيض عن/تصغر دون حلقة التصميم الحقيقي
+                    avatarHtml: avatarHTML({ src: payload.profileImage, wrapStyle: '--size:100%' }),
+                    usernameSafe,
+                    nameOverrideHtml,
+                    levelLabel: payload.clubTier
+                        ? (payload.clubTier === 'legend' ? 'أسطوري' : payload.clubTier === 'platinum' ? 'بلاتيني' : 'ذهبي')
+                        : (payload.level ? `Lv${escapeHtml(String(payload.level))}` : ''),
+                    subtitleHtml,
+                    markHtml: payload.markText ? `<b class="room-entrance-toast-mark">${escapeHtml(payload.markText)}</b> ` : ''
+                })}
+            </div>
+            ${entranceParticlesLayerHTML(payload.style)}
         `;
-        slot.appendChild(el);
-        setTimeout(() => { el.remove(); playNextRoomEntranceToast(); }, 3600);
+        // 🛡️ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"، ثم "حقول الفقاعة وحدها لا تضع
+        // الصورة الرمزية داخل الحلقة"): صورة إطار حقيقية (frame.url) — الحلقة المخصَّصة
+        // (applyEntranceFrameStyle: ارتفاع ثابت + صورة رمزية مطلقة الموضع) أولاً حين تتوفر كل
+        // بيانات الحلقة (heightPx+avatar)، وإلا applyBubbleFrameStyle العام (نفس مسار فقاعة
+        // الدردشة)، وإلا تدرّج CSS احتياطي (entranceTierClass أعلاه). الحركة (الانزلاق/اللمعة/
+        // الجزيئات/هالة الملكي) تبقى بالكود دوماً بصرف النظر عن أي من المسارات الثلاثة
+        if (payload.frame && payload.frame.url) {
+            const toastEl = wrap.querySelector('.room-entrance-toast');
+            const usedRing = applyEntranceFrameStyle(toastEl, wrap.querySelector('.entrance-banner-av'), wrap.querySelector('.entrance-banner-body'), payload.frame);
+            if (!usedRing) {
+                applyBubbleFrameStyle(toastEl, { frame: payload.frame, ornament: payload.ornament });
+                // ✅ مراجعة الأدمن: صورة إطار حقيقية تعني لا طلاء نمط خلفه إطلاقاً — تدرّج/توهّج
+                // entranceTierClass أعلاه بقي كصنف CSS على toastEl (لازم لحساب particles/wing)،
+                // فيجب مسح box-shadow توهّجه صراحة هنا (الخلفية/الحد سبق أن مُسِحا بـapplyBubbleFrameStyle)
+                toastEl.style.boxShadow = 'none';
+            }
+        }
+        slot.appendChild(wrap);
+        if (payload.style === 'royal') gfxShowRoyalEntranceEffect();
+        setTimeout(() => { wrap.remove(); playNextRoomEntranceToast(); }, 3600);
+    }
+    // 🛡️ feat/entrance-styles: هالة+أشعة فوق المقاعد الحقيقية (#voice-chat-grid) — موضعها
+    // يُحسَب من bounding rect الشبكة الحقيقية (لا رقم ثابت) كي يبقى صحيحاً بأي ارتفاع شاشة/تبويب
+    function gfxShowRoyalEntranceEffect() {
+        getGiftStageOverlay();
+        const layer = document.getElementById('gift-stage-fly-layer');
+        const grid = document.getElementById('voice-chat-grid');
+        if (!layer || !grid) return;
+        const rect = grid.getBoundingClientRect();
+        const wrap = document.createElement('div');
+        wrap.className = 'entrance-royal-effect-wrap';
+        wrap.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+        wrap.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+        wrap.innerHTML = entranceRoyalEffectHTML();
+        layer.appendChild(wrap);
+        setTimeout(() => wrap.remove(), 3400);
     }
 
     // ✅ يُستدعى عند فتح أي غرفة — ينضم لقناة دردشتها ويحمّل آخر رسائلها
@@ -10692,7 +10748,7 @@ function showXpGainAnimation(amount) {
     });
 
     // ✅ إعلان انضمام فوري لدخول الغرفة (مشاهداً) — قبل أي طلب صعود، بالضبط زي التطبيقات المشهورة
-    socket.on('user-entered-room', ({ roomId, userId, username, profileImage, fanClubEntrance, entranceCosmeticClass }) => {
+    socket.on('user-entered-room', ({ roomId, userId, username, profileImage, fanClubEntrance, entranceStyle, level, partnerUsername }) => {
         if (roomId !== roomChatCurrentRoomId) return;
         appendJoinAnnouncement(userId, username, profileImage, fanClubEntrance);
         // ✅ feat/room-notice-lanes-v2: توست دخول موحَّد واحد لكل انضمام (عادي أو مميَّز معاً) —
@@ -10702,19 +10758,18 @@ function showXpGainAnimation(amount) {
         const lastSeen = roomEntranceRecentUsers.get(userId);
         if (lastSeen && now - lastSeen < 120000) return; // ✅ طلب صريح: لا تكرار بإعادة اتصال خلال دقيقتين
         roomEntranceRecentUsers.set(userId, now);
-        // ✅ أولوية الفئة محسومة سلفاً بالخادم (نادي → ثنائي → متجر → ترحيب) — fanClubEntrance
-        // أعلى من entranceCosmeticClass دوماً لو وصلا معاً؛ لا شيء منهما = افتراضي محايد للجميع
-        let cssClass, markText = null;
-        if (fanClubEntrance) {
-            const isLegend = fanClubEntrance.level >= FANCLUB_PERK_LEVEL.legendFrame;
-            cssClass = fanClubTierToToastClass(fanClubEntrance.level);
-            markText = isLegend ? '✦✦ أسطورة النادي' : '✦';
-        } else if (entranceCosmeticClass) {
-            cssClass = entranceCosmeticClass;
-        } else {
-            cssClass = 'cosmetic-entrance-welcome';
-        }
-        queueRoomEntranceToast({ username, profileImage, cssClass, markText, isPlain: !fanClubEntrance && !entranceCosmeticClass });
+        // 🛡️ feat/entrance-styles: الخادم (socketService) يحسم الأولوية والنمط الآن (نادي → ثنائي
+        // ← متجر/ترحيب ← عادي) ويرسل style/clubTier جاهزين — لا منطق cssClass هنا بعد الآن
+        queueRoomEntranceToast({
+            username, profileImage, level,
+            style: entranceStyle?.style || 'basic',
+            clubTier: entranceStyle?.clubTier || null,
+            markText: entranceStyle?.markText || null,
+            frame: entranceStyle?.frame || null,
+            ornament: entranceStyle?.ornament || null,
+            partnerUsername: entranceStyle?.style === 'cp' ? partnerUsername : null,
+            isPlain: !entranceStyle || entranceStyle.style === 'basic'
+        });
     });
 
     // 🛡️ feat/fanclub-v2-ui: احتفال ارتقاء مستوى معجب — يظهر لكل من بالغرفة (لا فقط العضو نفسه،

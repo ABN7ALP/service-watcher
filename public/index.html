@@ -172,6 +172,9 @@
          بالملف الشخصي/الإعدادات معاً، كلها بـapp.js. ملف خارجي صريح (لا inline) بلا أي تعديل
          على CSP الحالية؛ تحميله دوماً (بصرف النظر عن بوابة browser-gate.js) بلا أي تكلفة تُذكَر -->
     <script src="/js/bubble-frame-render.js"></script>
+    <!-- ✅ feat/entrance-styles: مُصيِّر إعلان الدخول المشترك (راجع entrance-banner-render.js) —
+         نفس الدالة بالضبط تُستخدَم من app.js (الغرفة الحقيقية) ولوحة التحكم (معاينة الأدمن) -->
+    <script src="/js/entrance-banner-render.js"></script>
     <!-- ✅ feat/popup-transparent-media: قص ألفا الفيديو المكدَّس بـWebGL (مستخرَج من app.js،
          راجع stackedAlphaVideoRenderer.js) — يستخدمها app.js نفسه (فيديو مؤثر الهدية) وأيضاً
          announcementPopupRender.js أدناه (فيديو نافذة الإعلان الشفاف)؛ يجب أن يسبق كليهما -->

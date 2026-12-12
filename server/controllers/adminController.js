@@ -1395,6 +1395,13 @@ exports.saveCosmetic = async (req, res) => {
     if (typeof itemData.isActive === 'string') {
       itemData.isActive = itemData.isActive === 'true' || itemData.isActive === 'on' || itemData.isActive === '1';
     }
+    // ✅ feat/entrance-styles: نفس تطبيع isActive أعلاه — videoAlpha قد تصل سلسلة نصية بمسار
+    // multipart (رفع فيديو)؛ style الفارغة ('' من select بلا اختيار) تُصبح null صريحة (enum
+    // Mongoose يرفض '' لكنه يقبل null) لا تبقى سلسلة فاسدة تُسقِط الحفظ كاملاً بخطأ تحقّق
+    if (typeof itemData.videoAlpha === 'string') {
+      itemData.videoAlpha = itemData.videoAlpha === 'true' || itemData.videoAlpha === 'on' || itemData.videoAlpha === '1';
+    }
+    if (itemData.style === '') itemData.style = null;
 
     const frameFile = req.files?.frameFile?.[0];
     const ornamentFile = req.files?.ornamentFile?.[0];
@@ -1438,6 +1445,8 @@ exports.saveCosmetic = async (req, res) => {
     // 🛡️ feat/bubble-frames: نفس نمط gifts:changed أعلاه — عميل الدردشة (roomChatBubbleFrameConfigs
     // بـapp.js) يحمل خريطة frame/ornament بالذاكرة؛ تعديل/حذف أي عنصر فقاعة يحتاج إبطالها فوراً
     req.app.get('socketio')?.emit('cosmetics:changed', { version: Date.now() });
+    // ✅ feat/entrance-styles: نفس الإبطال الفوري لخريطة cssClass→style الخادمية (getEntranceStyleMap)
+    if (item && item.type === 'entrance') require('./cosmeticController').invalidateEntranceStyleCache();
 
     res.json({ success: true, message: itemId ? 'تم تحديث العنصر' : 'تم إنشاء العنصر', item });
   } catch (error) {

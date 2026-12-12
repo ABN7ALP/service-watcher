@@ -1238,11 +1238,12 @@ class AdminDashboard {
 
             const sourceLabel = { shop: 'المتجر', welcome: 'ترحيب', fanclub: 'نادي المعجبين', couple: 'الثنائي' };
             const typeLabel = { bubble: 'فقاعة دردشة', entrance: 'إعلان دخول' };
+            const styleLabel = { basic: 'عادي', bronze: 'برونزي', silver: 'فضي', gold: 'ذهبي', club: 'نادي', cp: 'كابل', royal: 'ملكي' };
             c.innerHTML = data.items.map(it => `
                 <div class="stat-card ${it.isActive ? 'success' : 'danger'}" style="flex-direction:column;align-items:flex-start;">
                     <div style="width:100%;">
                         <span class="${escapeHtml(it.cssClass)}" data-cosmetic-preview-id="${it._id}" style="display:inline-block;padding:4px 10px;border-radius:12px;font-size:12px;font-weight:900;">${escapeHtml(it.name)}</span>
-                        <div class="text-muted small" style="margin-top:6px;">${typeLabel[it.type] || it.type} — ${sourceLabel[it.source] || it.source}${it.fanClubTierLevel ? ` (مستوى ${it.fanClubTierLevel}+)` : ''}</div>
+                        <div class="text-muted small" style="margin-top:6px;">${typeLabel[it.type] || it.type} — ${sourceLabel[it.source] || it.source}${it.fanClubTierLevel ? ` (مستوى ${it.fanClubTierLevel}+)` : ''}${it.style ? ` · نمط: ${styleLabel[it.style] || it.style}` : ''}</div>
                         ${it.durations && it.durations.length ? `<div class="text-muted small">${it.durations.map(d => `${d.days} يوم: ${d.price} كوينز`).join(' · ')}</div>` : ''}
                     </div>
                     <div style="display:flex;gap:6px;margin-top:12px;">
@@ -1683,6 +1684,11 @@ class AdminDashboard {
             offsetX: orn.offsetX ?? -2, offsetY: orn.offsetY ?? -17
         };
         const reserveTopDefault = item?.reserveTop ?? 12;
+        const frAvatar = fr.avatar || {};
+        const ringDefaults = {
+            heightPx: fr.heightPx ?? '', centerRightPx: frAvatar.centerRightPx ?? '', centerTopPx: frAvatar.centerTopPx ?? '',
+            sizePx: frAvatar.sizePx ?? '', textPadRight: fr.textPadRight ?? '', textPadLeft: fr.textPadLeft ?? ''
+        };
         const modal = this.openModal(`
             <div class="modal-overlay active">
                 <div class="modal-content" style="max-width:560px;">
@@ -1696,6 +1702,30 @@ class AdminDashboard {
                         </div>
                         <div class="form-group"><label>الاسم *</label><input type="text" class="form-control" id="csName" value="${escapeHtml(item?.name || '')}"></div>
                         <div class="form-group"><label>صنف CSS *</label><input type="text" class="form-control" id="csCssClass" value="${escapeHtml(item?.cssClass || '')}" placeholder="مثال: bubble-gold"></div>
+                        <div class="form-group" id="csStyleGroup">
+                            <label>نمط الدخولية</label>
+                            <select class="form-control" id="csStyle">
+                                <option value="">— بلا نمط —</option>
+                                <option value="basic" ${item?.style === 'basic' ? 'selected' : ''}>عادي</option>
+                                <option value="bronze" ${item?.style === 'bronze' ? 'selected' : ''}>برونزي · ترحيب/يومي</option>
+                                <option value="silver" ${item?.style === 'silver' ? 'selected' : ''}>فضي · متجر</option>
+                                <option value="gold" ${item?.style === 'gold' ? 'selected' : ''}>ذهبي · متجر</option>
+                                <option value="club" ${item?.style === 'club' ? 'selected' : ''}>نادي المعجبين</option>
+                                <option value="cp" ${item?.style === 'cp' ? 'selected' : ''}>الكابل</option>
+                                <option value="royal" ${item?.style === 'royal' ? 'selected' : ''}>ملكي · أجنحة وتاج</option>
+                            </select>
+                        </div>
+                        <div id="csEntrancePreviewSection">
+                            <iframe src="/admin/entrance-style-preview.html" id="csEntrancePreviewFrame" style="width:100%;height:160px;border:0;border-radius:10px;background:#0b0614;margin-bottom:10px;" title="معاينة حيّة لإعلان الدخول"></iframe>
+                            <button type="button" class="btn btn-secondary" id="csEntrancePreviewPlay" style="margin-bottom:10px;">شغّل المعاينة</button>
+                            <p class="text-muted small" id="csEntranceAdvancedToggle" style="cursor:pointer;text-decoration:underline;">متقدم: فيديو شفاف (لاحقاً)</p>
+                            <div id="csEntranceAdvancedSection" style="display:none;">
+                                <div class="form-group"><label>رابط الفيديو الشفاف (Cloudinary، اختياري — غير مُستخدَم بالعرض الفعلي بعد)</label>
+                                    <input type="text" class="form-control" id="csVideoUrl" value="${escapeHtml(item?.videoUrl || '')}" placeholder="https://res.cloudinary.com/...">
+                                </div>
+                                <div class="form-group"><label><input type="checkbox" id="csVideoAlpha" ${item?.videoAlpha ? 'checked' : ''}> الفيديو يحمل قناة شفافية (alpha)</label></div>
+                            </div>
+                        </div>
                         <div class="form-group"><label>المصدر *</label>
                             <select class="form-control" id="csSource">
                                 <option value="shop" ${!item || item?.source === 'shop' ? 'selected' : ''}>المتجر (يُشترى)</option>
@@ -1717,7 +1747,11 @@ class AdminDashboard {
 
                         <div id="csBubbleFrameSection">
                             <hr style="border-color:#2a2f45;">
-                            <h4 style="margin:0 0 8px;font-size:13px;color:#9ca3af;">إطار صورة للفقاعة (اختياري — فوق العنصر أعلاه)</h4>
+                            <h4 style="margin:0 0 8px;font-size:13px;color:#9ca3af;" id="csFrameSectionTitle">إطار صورة (اختياري — فوق العنصر أعلاه)</h4>
+                            <!-- ✅ مراجعة الأدمن: الدخوليات صورة قابلة للتمديد كالفقاعات بالضبط الآن (لا
+                                 تدرّج CSS مسطَّح) — حقول الإطار أسفله مشتركة لكلا النوعين، فقط معاينة
+                                 الفقاعة (محاكاة سطر دردشة) تظهر لفقاعة فقط؛ معاينة الدخول الحيّة أعلاه
+                                 (csEntrancePreviewFrame) تستقبل نفس الحقول حين النوع إعلان دخول -->
                             <iframe src="/admin/bubble-frame-preview.html" id="csBubblePreviewFrame" style="width:100%;height:220px;border:0;border-radius:10px;background:#0e0918;margin-bottom:10px;" title="معاينة حيّة لفقاعة مؤطَّرة"></iframe>
 
                             <div class="form-group"><label>صورة الإطار (png/gif/webp، حتى 4MB)</label>
@@ -1776,6 +1810,21 @@ class AdminDashboard {
                                 <div class="form-group" style="flex:1;"><label>إزاحة Y (px)</label><input type="text" inputmode="numeric" class="form-control" id="csOrnamentOffsetY" value="${ornamentDefaults.offsetY}"></div>
                                 <div class="form-group" style="flex:1;"><label>حجز علوي (reserveTop، px)</label><input type="text" inputmode="numeric" class="form-control" id="csReserveTop" value="${reserveTopDefault}"></div>
                             </div>
+
+                            <div id="csEntranceRingSection">
+                                <hr style="border-color:#2a2f45;">
+                                <h4 style="margin:0 0 8px;font-size:13px;color:#9ca3af;">حلقة الصورة الرمزية + ارتفاع ثابت (إعلان الدخول فقط — اتركها فارغة لمسار الإطار العام أعلاه بلا تمدّد رأسي)</h4>
+                                <div style="display:flex;gap:8px;">
+                                    <div class="form-group" style="flex:1;"><label>ارتفاع الشريط الثابت (heightPx)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameHeightPx" value="${ringDefaults.heightPx}"></div>
+                                    <div class="form-group" style="flex:1;"><label>مركز الصورة الرمزية — من اليمين (px)</label><input type="text" inputmode="decimal" class="form-control" id="csAvatarCenterRight" value="${ringDefaults.centerRightPx}"></div>
+                                    <div class="form-group" style="flex:1;"><label>مركز الصورة الرمزية — من الأعلى (px)</label><input type="text" inputmode="decimal" class="form-control" id="csAvatarCenterTop" value="${ringDefaults.centerTopPx}"></div>
+                                    <div class="form-group" style="flex:1;"><label>قطر الصورة الرمزية (px)</label><input type="text" inputmode="decimal" class="form-control" id="csAvatarSize" value="${ringDefaults.sizePx}"></div>
+                                </div>
+                                <div style="display:flex;gap:8px;">
+                                    <div class="form-group" style="flex:1;"><label>حشو النص — يمين (px)</label><input type="text" inputmode="decimal" class="form-control" id="csTextPadRight" value="${ringDefaults.textPadRight}"></div>
+                                    <div class="form-group" style="flex:1;"><label>حشو النص — يسار (px)</label><input type="text" inputmode="decimal" class="form-control" id="csTextPadLeft" value="${ringDefaults.textPadLeft}"></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -1786,12 +1835,54 @@ class AdminDashboard {
             </div>
         `);
 
-        // ✅ قسم الإطار يظهر فقط لعنصر فقاعة دردشة — لا معنى له لإعلان دخول (CSS فقط دوماً)
+        // 🛡️ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"): حقول الإطار (bubbleSection) مشتركة
+        // الآن لكلا النوعين — فقط معاينة الفقاعة (محاكاة سطر دردشة) خاصة بالفقاعة؛ معاينة الدخول
+        // الحيّة (entrancePreviewSection) تستقبل نفس حقول الإطار حين النوع إعلان دخول
         const bubbleSection = modal.querySelector('#csBubbleFrameSection');
+        const bubblePreviewOnly = modal.querySelector('#csBubblePreviewFrame');
+        const frameSectionTitle = modal.querySelector('#csFrameSectionTitle');
+        const styleGroup = modal.querySelector('#csStyleGroup');
+        const entrancePreviewSection = modal.querySelector('#csEntrancePreviewSection');
         const typeSelect = modal.querySelector('#csType');
-        const toggleBubbleSection = () => { bubbleSection.style.display = typeSelect.value === 'bubble' ? '' : 'none'; };
-        toggleBubbleSection();
-        typeSelect.addEventListener('change', toggleBubbleSection);
+        const ringSection = modal.querySelector('#csEntranceRingSection');
+        const toggleByType = () => {
+            const isEntrance = typeSelect.value === 'entrance';
+            bubbleSection.style.display = '';
+            bubblePreviewOnly.style.display = isEntrance ? 'none' : '';
+            frameSectionTitle.textContent = isEntrance ? 'إطار صورة لإعلان الدخول (اختياري — بديل التدرّج أعلاه)' : 'إطار صورة للفقاعة (اختياري — فوق العنصر أعلاه)';
+            styleGroup.style.display = isEntrance ? '' : 'none';
+            entrancePreviewSection.style.display = isEntrance ? '' : 'none';
+            ringSection.style.display = isEntrance ? '' : 'none';
+        };
+        toggleByType();
+        typeSelect.addEventListener('change', toggleByType);
+
+        // ✅ feat/entrance-styles: "متقدم" مطوي افتراضياً — حقول الفيديو الشفاف غير مُستخدَمة
+        // بالعرض الفعلي بعد (جاهزية فقط)، فلا داعي لإظهارها دوماً وتشتيت الأدمن
+        const advancedToggle = modal.querySelector('#csEntranceAdvancedToggle');
+        const advancedSection = modal.querySelector('#csEntranceAdvancedSection');
+        advancedToggle.addEventListener('click', () => {
+            advancedSection.style.display = advancedSection.style.display === 'none' ? '' : 'none';
+        });
+
+        // ✅ نفس نمط pushLivePreview بإطارات الفقاعة أسفله — iframe من نفس الأصل، نداء
+        // window.epApplyLive مباشرة بلا postMessage (راجع entrance-style-preview.html/.js).
+        // buildLiveFrameConfig (مُعرَّفة أسفله، بعد readBubbleFrameFields) تُستدعى هنا بالإغلاق
+        // (closure) فقط عند إطلاق الحدث فعلياً — بعد أن ينتهي تنفيذ هذي الدالة بالكامل أصلاً
+        const entrancePreviewFrame = modal.querySelector('#csEntrancePreviewFrame');
+        let entrancePreviewReady = false;
+        const pushEntrancePreview = () => {
+            if (!entrancePreviewReady || !entrancePreviewFrame.contentWindow?.epApplyLive) return;
+            const liveFrame = buildLiveFrameConfig();
+            entrancePreviewFrame.contentWindow.epApplyLive({
+                style: modal.querySelector('#csStyle').value || 'basic',
+                frame: liveFrame?.frame || null,
+                ornament: liveFrame?.ornament || null
+            });
+        };
+        entrancePreviewFrame.addEventListener('load', () => { entrancePreviewReady = true; pushEntrancePreview(); });
+        modal.querySelector('#csStyle').addEventListener('change', pushEntrancePreview);
+        modal.querySelector('#csEntrancePreviewPlay').addEventListener('click', pushEntrancePreview);
 
         // 🛡️ hotfix/fix-cosmetic-admin-multipart: الحقول الرقمية قد تعرض أرقاماً هندية/فارسية
         // (١٨،۱۸) بإعدادات عربية — parseInt/parseFloat الإنجليزية تُعيدها NaN صامتاً فتختزل
@@ -1822,6 +1913,10 @@ class AdminDashboard {
             const outsetTop = csNumOrUndef('#csFrameOutsetTop'), outsetRight = csNumOrUndef('#csFrameOutsetRight'),
                 outsetBottom = csNumOrUndef('#csFrameOutsetBottom'), outsetLeft = csNumOrUndef('#csFrameOutsetLeft');
             const hasOutset = [outsetTop, outsetRight, outsetBottom, outsetLeft].some((v) => v !== undefined);
+            // ✅ feat/entrance-styles (ring-avatar): نفس منطق hasPad/hasOutset — avatar يختفي
+            // كلياً لو لم يُملأ شيء، فيبقى مسار الإطار العام (9-slice) يعمل كما هو بلا heightPx
+            const centerRightPx = csNumOrUndef('#csAvatarCenterRight'), centerTopPx = csNumOrUndef('#csAvatarCenterTop'), sizePx = csNumOrUndef('#csAvatarSize');
+            const hasAvatar = [centerRightPx, centerTopPx, sizePx].some((v) => v !== undefined);
             return {
                 slice: { top: csNum('#csFrameSliceTop'), right: csNum('#csFrameSliceRight'), bottom: csNum('#csFrameSliceBottom'), left: csNum('#csFrameSliceLeft') },
                 borderWidth: csNum('#csFrameBorderWidth'), padY: csNum('#csFramePadY'), padX: csNum('#csFramePadX'),
@@ -1833,7 +1928,11 @@ class AdminDashboard {
                 ornamentAnchor: modal.querySelector('#csOrnamentAnchor').value,
                 ornamentWidth: csNum('#csOrnamentWidth'), ornamentHeight: csNum('#csOrnamentHeight'),
                 ornamentOffsetX: csNum('#csOrnamentOffsetX'), ornamentOffsetY: csNum('#csOrnamentOffsetY'),
-                reserveTop: csNum('#csReserveTop')
+                reserveTop: csNum('#csReserveTop'),
+                heightPx: csNumOrUndef('#csFrameHeightPx'),
+                avatar: hasAvatar ? { centerRightPx: centerRightPx ?? 0, centerTopPx: centerTopPx ?? 0, sizePx: sizePx ?? 0 } : undefined,
+                textPadRight: csNumOrUndef('#csTextPadRight'),
+                textPadLeft: csNumOrUndef('#csTextPadLeft')
             };
         };
 
@@ -1842,33 +1941,40 @@ class AdminDashboard {
         let liveFrameObjectUrl = null, liveOrnamentObjectUrl = null;
         const previewFrame = modal.querySelector('#csBubblePreviewFrame');
         let previewReady = false;
-        const pushLivePreview = () => {
-            if (!previewReady || !previewFrame.contentWindow?.bfApplyLive) return;
+        // ✅ مراجعة الأدمن: مصدر واحد لبناء {frame,ornament} الحيّ تستخدمه معاينتا الفقاعة والدخول
+        // معاً (pushLivePreview/pushEntrancePreview) — لا نسخة ثانية ولا احتمال انحراف بينهما
+        const buildLiveFrameConfig = () => {
             const frameUrl = liveFrameObjectUrl || fr.url || '';
-            if (!frameUrl) { previewFrame.contentWindow.bfApplyLive({}); return; }
+            if (!frameUrl) return null;
             const f = readBubbleFrameFields();
-            previewFrame.contentWindow.bfApplyLive({
-                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset },
+            return {
+                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset, heightPx: f.heightPx, avatar: f.avatar, textPadRight: f.textPadRight, textPadLeft: f.textPadLeft },
                 ornament: (liveOrnamentObjectUrl || orn.url) ? {
                     url: liveOrnamentObjectUrl || orn.url,
                     anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY
                 } : null,
                 reserveTop: f.reserveTop
-            });
+            };
         };
+        const pushLivePreview = () => {
+            if (!previewReady || !previewFrame.contentWindow?.bfApplyLive) return;
+            const live = buildLiveFrameConfig();
+            previewFrame.contentWindow.bfApplyLive(live || {});
+        };
+        const pushActivePreview = () => { pushLivePreview(); pushEntrancePreview(); };
         previewFrame.addEventListener('load', () => { previewReady = true; pushLivePreview(); });
-        bubbleSection.querySelectorAll('input:not([type=file]), select').forEach(inp => inp.addEventListener('input', pushLivePreview));
+        bubbleSection.querySelectorAll('input:not([type=file]), select').forEach(inp => inp.addEventListener('input', pushActivePreview));
 
         let frameFile = null, ornamentFile = null;
         modal.querySelector('#csFrameFile').addEventListener('change', (e) => {
             frameFile = e.target.files[0] || null;
             liveFrameObjectUrl = frameFile ? URL.createObjectURL(frameFile) : null;
-            pushLivePreview();
+            pushActivePreview();
         });
         modal.querySelector('#csOrnamentFile').addEventListener('change', (e) => {
             ornamentFile = e.target.files[0] || null;
             liveOrnamentObjectUrl = ornamentFile ? URL.createObjectURL(ornamentFile) : null;
-            pushLivePreview();
+            pushActivePreview();
         });
 
         modal.querySelector('#saveCosmeticBtn').addEventListener('click', async () => {
@@ -1888,17 +1994,22 @@ class AdminDashboard {
                 type, name, cssClass, source, durations,
                 fanClubTierLevel: source === 'fanclub' ? (parseInt(csVal('#csFanClubTierLevel')) || null) : null,
                 sortOrder: parseInt(csVal('#csSortOrder')) || 0,
-                isActive: modal.querySelector('#csIsActive').checked
+                isActive: modal.querySelector('#csIsActive').checked,
+                // ✅ feat/entrance-styles: فقط لإعلان الدخول — فقاعة لا تملك هذي الحقول إطلاقاً
+                style: type === 'entrance' ? (modal.querySelector('#csStyle').value || null) : null,
+                videoUrl: type === 'entrance' ? (modal.querySelector('#csVideoUrl').value.trim() || null) : null,
+                videoAlpha: type === 'entrance' ? modal.querySelector('#csVideoAlpha').checked : false
             };
-            // ✅ frame/ornament تُرسَلان فقط لعنصر فقاعة — url الحالي (لو وُجد ولا ملف جديد
-            // مُختار) يُعاد كما هو كي لا يضيع عند تعديل حقول أخرى فقط؛ الخادم يستبدله بالرابط
-            // الجديد تلقائياً لو frameFile/ornamentFile مرفوعان فعلياً (راجع adminController.saveCosmetic)
-            if (type === 'bubble') {
+            // 🛡️ مراجعة الأدمن: frame/ornament تُرسَلان الآن لكلا النوعين (الدخوليات صورة قابلة
+            // للتمديد كالفقاعات بالضبط) — url الحالي (لو وُجد ولا ملف جديد مُختار) يُعاد كما هو
+            // كي لا يضيع عند تعديل حقول أخرى فقط؛ الخادم يستبدله بالرابط الجديد تلقائياً لو
+            // frameFile/ornamentFile مرفوعان فعلياً (راجع adminController.saveCosmetic)
+            if (type === 'bubble' || type === 'entrance') {
                 const f = readBubbleFrameFields();
                 // ✅ JSON.stringify يُسقِط مفاتيح undefined تلقائياً — scale/minWidth/pad الفارغة
                 // (لم تُملأ بالنموذج) لا تصل الخادم إطلاقاً، فيبقى مخطط Mongoose (default:undefined)
                 // يُطبَّق كما هو بدل تخزين قيمة فارغة فعلية
-                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset });
+                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset, heightPx: f.heightPx, avatar: f.avatar, textPadRight: f.textPadRight, textPadLeft: f.textPadLeft });
                 basePayload.ornament = JSON.stringify({ url: orn.url || null, anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY });
                 basePayload.reserveTop = f.reserveTop;
             }

@@ -3401,38 +3401,90 @@ button, input, select, textarea { font-family: 'Cairo', sans-serif !important; }
    flex-end على الفتحة نفسها يضمن محاذاة الحبّة لحافتها اليمنى (= 8px من حافة الشاشة) بثبات
    تام سواء بالسكون أو بنهاية حركة الدخول (translateX(0)) — لا اعتماد ضمني على اتجاه الصفحة */
 .gift-stage-join-slot { position: absolute; right: 8px; top: 200px; max-width: 78vw; z-index: 2; display: flex; justify-content: flex-end; }
+/* 🛡️ feat/entrance-styles: .room-entrance-toast-wrap يحمل الحبّة + طبقة الجزيئات كشقيقتين
+   (راجع entranceParticlesLayerHTML بـentrance-banner-render.js) — position:relative بلا
+   overflow حتى لا يُقصّ الشرر/القلوب المرتفعة فوق حدود الحبّة المستديرة نفسها */
+.room-entrance-toast-wrap { position: relative; }
 .room-entrance-toast {
     position: relative; height: 40px; width: fit-content; max-width: 78vw;
     border-radius: 999px; display: flex; align-items: center;
     gap: 8px; padding: 0 14px 0 12px; font-size: 14px; font-weight: 800; white-space: nowrap;
-    overflow: hidden; color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4);
+    overflow: hidden; color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4); isolation: isolate;
     animation: roomEntranceToastSlide 3.2s cubic-bezier(.2,.8,.2,1) forwards;
 }
+/* ✅ أجنحة+تاج الملكي تبرز خارج حدود الحبّة عمداً (راجع .entrance-wing أسفله) — overflow:visible
+   فقط لهذا النمط، البقية تبقى مقصوصة بحدود الحبّة المستديرة كما كانت دوماً */
+.room-entrance-toast.style-royal { overflow: visible; height: 54px; }
 @keyframes roomEntranceToastSlide {
     0% { transform: translateX(60%); opacity: 0; }
     12% { transform: translateX(0); opacity: 1; }
     80% { transform: translateX(0); opacity: 1; }
     100% { transform: translateX(60%); opacity: 0; }
 }
-.room-entrance-toast-av { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #fff; flex: none; overflow: hidden; }
-.room-entrance-toast-av img { width: 100%; height: 100%; object-fit: cover; }
-.room-entrance-toast-text { min-width: 0; max-width: 46vw; }
-.room-entrance-toast-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: inline-block; vertical-align: bottom; }
-.room-entrance-toast small { font-weight: 700; opacity: .85; font-size: 12px; display: block; }
-.room-entrance-toast.cosmetic-entrance-welcome { background: linear-gradient(90deg,#2fd4b4,#0e7490); color: #03201d; }
-.room-entrance-toast.cosmetic-entrance-gold { background: linear-gradient(90deg,#ffd45e,#c27a0e); color: #2b1b00; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 18px rgba(255,212,94,.35); }
-.room-entrance-toast.cosmetic-entrance-platinum { background: linear-gradient(90deg,#5eead4,#0e7490); color: #032a2a; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 18px rgba(94,234,212,.35); }
-.room-entrance-toast.cosmetic-entrance-legend { background: linear-gradient(90deg,#f0abfc,#7e22ce); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 22px rgba(240,171,252,.45); }
-.room-entrance-toast.cosmetic-entrance-legend::before {
-    content: ""; position: absolute; inset: 0;
-    background: linear-gradient(110deg,transparent 30%,#fff7 50%,transparent 70%);
-    background-size: 250% 100%; animation: cosmeticSheen 1.6s linear infinite;
+/* ✅ لمعة تمر فوق الشريط — لكل الدخوليات (كان فقط للأسطوري القديم)، راجع النموذج المعتمد */
+.room-entrance-toast::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1;
+    background: linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 45%,transparent 60%);
+    background-size: 250% 100%; animation: entranceShine 1.4s .5s ease-in-out 2; mix-blend-mode: overlay;
 }
+@keyframes entranceShine { from { background-position: 120% 0; } to { background-position: -60% 0; } }
+.entrance-banner-av { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #fff; flex: none; overflow: hidden; border: 2px solid rgba(255,255,255,.65); }
+.style-royal .entrance-banner-av { width: 42px; height: 42px; }
+.entrance-banner-av img { width: 100%; height: 100%; object-fit: cover; }
+.entrance-banner-body { min-width: 0; max-width: 46vw; }
+.entrance-banner-name { display: flex; align-items: center; gap: 4px; }
+.entrance-banner-name bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: inline-block; vertical-align: bottom; }
+/* ✅ شارة المستوى — LTR معزولة (dir="ltr" بالوسم + unicode-bidi:isolate) كي لا تنعكس أرقامها
+   وسط سطر اسم عربي، ولا تتداخل مع bdi الاسم (gap أعلاه يفصلهما دوماً) */
+.entrance-banner-lv { direction: ltr; unicode-bidi: isolate; font-size: 10px; font-weight: 800; background: rgba(0,0,0,.35); border-radius: 6px; padding: 1px 5px; flex: none; }
+.room-entrance-toast small { font-weight: 700; opacity: .85; font-size: 12px; display: block; }
 .room-entrance-toast-mark { font-weight: 900; }
+/* ===== أصناف الفئات السبع (راجع استوديو الدخوليات المعتمَد — نفس الألوان والتوهّج بالضبط) ===== */
+.room-entrance-toast.style-basic { background: linear-gradient(90deg,#334155,#1e293b); color: #e2e8f0; }
+.room-entrance-toast.style-bronze { background: linear-gradient(90deg,#9a3412,#431407); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 14px rgba(251,146,60,.45); }
+.room-entrance-toast.style-silver { background: linear-gradient(90deg,#64748b,#1e293b); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 16px rgba(226,232,240,.45); }
+.room-entrance-toast.style-gold { background: linear-gradient(90deg,#b45309,#78350f 60%,#451a03); color: #fde68a; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 22px rgba(251,191,36,.6); }
+.room-entrance-toast.style-club { background: linear-gradient(90deg,#be185d,#6d28d9); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 22px rgba(236,72,153,.6); }
+.room-entrance-toast.style-club.club-tier-platinum { background: linear-gradient(90deg,#5eead4,#0e7490); box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 18px rgba(94,234,212,.35); }
+.room-entrance-toast.style-club.club-tier-legend { background: linear-gradient(90deg,#f0abfc,#7e22ce); box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 24px rgba(240,171,252,.5); }
+.room-entrance-toast.style-cp { background: linear-gradient(90deg,#fb7185,#9f1239); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 22px rgba(251,113,133,.6); }
+.room-entrance-toast.style-royal { background: linear-gradient(90deg,#1e1b4b,#4c1d95 50%,#1e1b4b); color: #fde68a; box-shadow: 0 0 30px rgba(252,211,77,.7), inset 0 0 12px rgba(252,211,77,.3); }
+/* ===== أجنحة وتاج الملكي ===== */
+/* ✅ يبرز نحو طرف النص (لا نحو الصورة الرمزية) — بالأولى (right:8px بالغرفة الحقيقية)
+   يبقى خارج حافة الشاشة الفعلية بدل أن يُقَصّ عندها */
+.entrance-wing { position: absolute; top: 50%; inset-inline-end: -32px; width: 46px; height: 40px; margin-top: -20px; pointer-events: none; }
+.entrance-wing-svg { width: 100%; height: 100%; }
+.entrance-wing-svg path { fill: #fde68a; stroke: #b45309; stroke-width: 1.5; }
+.entrance-crown { position: absolute; top: -18px; inset-inline-end: 24px; font-size: 20px; filter: drop-shadow(0 0 6px #fcd34d); pointer-events: none; }
+/* ===== جزيئات الشرر/القلوب — طبقة شقيقة لـ.room-entrance-toast (راجع تعليق .room-entrance-toast-wrap) ===== */
+.entrance-banner-particles { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.entrance-spark { position: absolute; bottom: 6px; border-radius: 50%; animation: entranceParticleRise 1.4s ease-out forwards; }
+.spark-silver { background: #e2e8f0; }
+.spark-gold { background: #fde68a; }
+.spark-club { background: #f9a8d4; }
+.entrance-heart { position: absolute; bottom: 10px; font-size: 14px; animation: entranceParticleRise 1.8s ease-out forwards; }
+@keyframes entranceParticleRise { from { transform: translateY(0) scale(1); opacity: 1; } to { transform: translateY(-46px) scale(.3); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
     .room-entrance-toast { animation: roomEntranceToastReduced 3.2s linear forwards; }
 }
 @keyframes roomEntranceToastReduced { 0% { transform: translateX(0); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { opacity: 0; } }
+/* ===== هالة+أشعة ملكية فوق المقاعد (3 ثوانٍ) — راجع gfxShowRoyalEntranceEffect بـapp.js،
+   تُلحَق بـ#gift-stage-fly-layer (fixed+pointer-events:none أصلاً عبر #gift-fx-ui) ===== */
+.entrance-royal-effect-wrap { position: absolute; transform: translate(-50%,-50%); pointer-events: none; }
+.entrance-royal-halo {
+    position: absolute; left: 0; top: 0; width: 300px; height: 300px; margin: -150px 0 0 -150px;
+    border-radius: 50%; background: radial-gradient(circle,rgba(252,211,77,.55),rgba(168,85,247,.25) 40%,transparent 68%);
+    animation: entranceRoyalPop 3.4s ease-out forwards;
+}
+.entrance-royal-rays {
+    position: absolute; left: 0; top: 0; width: 340px; height: 340px; margin: -170px 0 0 -170px;
+    background: repeating-conic-gradient(rgba(253,230,138,.28) 0 7deg,transparent 7deg 20deg);
+    border-radius: 50%; mask: radial-gradient(circle,#000 20%,transparent 66%);
+    -webkit-mask: radial-gradient(circle,#000 20%,transparent 66%);
+    animation: entranceRoyalSpin 6s linear infinite, entranceRoyalPop 3.4s ease-out forwards;
+}
+@keyframes entranceRoyalSpin { to { transform: rotate(360deg); } }
+@keyframes entranceRoyalPop { 0% { transform: scale(.2); opacity: 0; } 30% { transform: scale(1.1); opacity: 1; } 75% { opacity: 1; } 100% { transform: scale(1.3); opacity: 0; } }
 
 /* =====================================================
    🛡️ fix/gift-stage-top-layer — المرحلة الموحَّدة، عنصران شقيقان مستقلان (راجع

@@ -80,7 +80,27 @@ const frameSchema = new mongoose.Schema({
             left: { type: Number, min: 0, max: 20, default: undefined }
         }, { _id: false }),
         default: undefined
-    }
+    },
+    // 🛡️ feat/entrance-styles (مراجعة ثانية: "حقول الفقاعة وحدها لا تضع الصورة الرمزية داخل
+    // الحلقة"): ثلاثتها معاً هي مفتاح التبديل لمسار إعلان الدخول المخصَّص (applyEntranceFrameStyle
+    // بـentrance-banner-render.js) بدل المسار العام (applyBubbleFrameStyle) — ارتفاع ثابت بلا
+    // تمدّد رأسي (الحدّ العلوي/السفلي صفر بـborder-image-slice، القصّ الأفقي فقط من slice.right/
+    // left أعلاه) + موضع دائرة الصورة الرمزية المطلق داخل رسمة الحلقة. غيابها التام يُبقي أي إطار
+    // حالي (الجولة الأولى: فقاعات وإعلانات دخول بسيطة) على applyBubbleFrameStyle العام كما هو تماماً
+    heightPx: { type: Number, min: 20, max: 160, default: undefined },
+    avatar: {
+        type: new mongoose.Schema({
+            centerRightPx: { type: Number, min: -50, max: 400, default: undefined },
+            centerTopPx: { type: Number, min: -50, max: 200, default: undefined },
+            sizePx: { type: Number, min: 10, max: 120, default: undefined }
+        }, { _id: false }),
+        default: undefined
+    },
+    // ✅ حشو جانب النص (px) — يُبعِد سطري الاسم/"دخل الغرفة" عن أطراف رسمة الحلقة والصورة
+    // الرمزية المطلقة؛ فيزيائي صراحة (يمين/يسار حقيقيان) لأن رسمة الإطار نفسها ثابتة الاتجاه
+    // بصرف النظر عن لغة الاسم المعروض فوقها، تماماً كبقية حقول الإطار (slice/pad/outset أعلاه)
+    textPadRight: { type: Number, min: 0, max: 300, default: undefined },
+    textPadLeft: { type: Number, min: 0, max: 300, default: undefined }
 }, { _id: false });
 
 const ornamentSchema = new mongoose.Schema({
@@ -104,6 +124,13 @@ const cosmeticItemSchema = new mongoose.Schema({
     cssClass: { type: String, required: true },
     imageUrl: { type: String, default: null },
     videoUrl: { type: String, default: null },
+    // ✅ feat/entrance-styles: دخولية إعلان الدخول فقط — يقود المُصيِّر المشترك (entrance-banner-
+    // render.js) مباشرة بدل الاعتماد على cssClass كمفتاح تصميم حر؛ null لعنصر لم يُهيَّأ بعد
+    // (يبقى على مساره القديم cssClass فقط بلا تأثير جديد). فقاعات (type:'bubble') لا تستخدمه إطلاقاً
+    style: { type: String, enum: ['basic', 'bronze', 'silver', 'gold', 'club', 'cp', 'royal', null], default: null },
+    // ✅ جاهزية فيديو مستقبلية فقط (لا استخدام فعلي بعد — راجع stackedAlphaVideoRenderer.js):
+    // alpha-video حقيقي (قناة شفافية مدمجة بالفيديو) بخلاف videoUrl العادي أعلاه
+    videoAlpha: { type: Boolean, default: false },
     source: { type: String, enum: ['shop', 'welcome', 'couple', 'fanclub'], required: true },
     // ✅ شراء المتجر فقط: مدد متعددة (7/30 يوماً مثلاً) بسعر مستقل لكل مدة — فارغة لأي مصدر آخر
     durations: [{
@@ -121,10 +148,12 @@ const cosmeticItemSchema = new mongoose.Schema({
     // المالكون الحاليون فقاعتهم المُفعَّلة فوراً (raw frame.url/ornament تبقى موجودة، تستمر
     // بالرسم بالدردشة حتى انتهاء صلاحية ownedCosmetics الخاصة بهم — راجع getBubbleFrames)
     deletedAt: { type: Date, default: null },
-    // ✅ feat/bubble-frames: صورة إطار (border-image) + زخرفة زاوية اختياريتان — لفقاعات
-    // (type:'bubble') فقط عملياً، لكن لا قيد enum صريح هنا (مصدرا الحالتين مستقلّان تماماً،
-    // وelement.entrance الحالي CSS فقط دوماً فلا يصل frame أبداً بالممارسة). default:undefined
-    // يمنع Mongoose من إنشاء كائن فرعي فارغ تلقائياً لأي عنصر لم يُحدَّد له إطار إطلاقاً
+    // ✅ feat/bubble-frames + feat/entrance-styles (مراجعة الأدمن: "الدخوليات صورة لا CSS مسطَّح"):
+    // صورة إطار (border-image) + زخرفة زاوية اختياريتان — لكلا النوعين الآن (applyBubbleFrameStyle
+    // المشتركة بـbubble-frame-render.js تُطبَّق على الفقاعة وعلى شريط الدخول معاً بالضبط). style
+    // الخاص بالدخول يبقى سلوكاً فقط (جزيئات/هالة ملكي) عند وجود frame، واحتياطاً بصرياً (تدرّج
+    // CSS) فقط حين لا توجد صورة إطار. default:undefined يمنع Mongoose من إنشاء كائن فرعي فارغ
+    // تلقائياً لأي عنصر لم يُحدَّد له إطار إطلاقاً
     frame: { type: frameSchema, default: undefined },
     ornament: { type: ornamentSchema, default: undefined },
     reserveTop: { type: Number, min: 0, max: 60, default: 0 }
