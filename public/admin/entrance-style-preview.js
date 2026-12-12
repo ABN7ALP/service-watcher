@@ -16,9 +16,10 @@
         return { level: style === 'royal' ? 40 : style === 'gold' ? 24 : style === 'silver' ? 15 : style === 'bronze' ? 8 : 3, clubTier: null, nameOverride: null, subtitle: 'دخل الغرفة', mark: null };
     }
 
-    // ✅ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"): cfg.frame (أُدخِلت بلوحة التحكم أو
-    // مُختارة بالملف) تُطبَّق بنفس applyBubbleFrameStyle المشتركة — طابقاً تماماً لما سيراه
-    // المستخدم بالغرفة الحقيقية (نفس الدالة، لا تقريب يدوي)
+    // ✅ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"، ثم "الصورة الرمزية داخل الحلقة"): cfg.frame
+    // (أُدخِلت بلوحة التحكم أو مُختارة بالملف) تُطبَّق بنفس applyEntranceFrameStyle/
+    // applyBubbleFrameStyle المشتركتين — طابقاً تماماً لما سيراه المستخدم بالغرفة الحقيقية
+    // (نفس الدالتين بالضبط، لا تقريب يدوي)
     window.epApplyLive = function (cfg) {
         const style = (cfg && cfg.style) || 'basic';
         const frame = cfg && cfg.frame;
@@ -46,7 +47,9 @@
             ${entranceParticlesLayerHTML(style)}
         `;
         if (frame && frame.url) {
-            applyBubbleFrameStyle(wrap.querySelector('.room-entrance-toast'), { frame, ornament });
+            const toastEl = wrap.querySelector('.room-entrance-toast');
+            const usedRing = applyEntranceFrameStyle(toastEl, wrap.querySelector('.entrance-banner-av'), wrap.querySelector('.entrance-banner-body'), frame);
+            if (!usedRing) applyBubbleFrameStyle(toastEl, { frame, ornament });
         }
         slot.appendChild(wrap);
 

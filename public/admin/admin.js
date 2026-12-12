@@ -1684,6 +1684,11 @@ class AdminDashboard {
             offsetX: orn.offsetX ?? -2, offsetY: orn.offsetY ?? -17
         };
         const reserveTopDefault = item?.reserveTop ?? 12;
+        const frAvatar = fr.avatar || {};
+        const ringDefaults = {
+            heightPx: fr.heightPx ?? '', centerRightPx: frAvatar.centerRightPx ?? '', centerTopPx: frAvatar.centerTopPx ?? '',
+            sizePx: frAvatar.sizePx ?? '', textPadRight: fr.textPadRight ?? '', textPadLeft: fr.textPadLeft ?? ''
+        };
         const modal = this.openModal(`
             <div class="modal-overlay active">
                 <div class="modal-content" style="max-width:560px;">
@@ -1805,6 +1810,21 @@ class AdminDashboard {
                                 <div class="form-group" style="flex:1;"><label>إزاحة Y (px)</label><input type="text" inputmode="numeric" class="form-control" id="csOrnamentOffsetY" value="${ornamentDefaults.offsetY}"></div>
                                 <div class="form-group" style="flex:1;"><label>حجز علوي (reserveTop، px)</label><input type="text" inputmode="numeric" class="form-control" id="csReserveTop" value="${reserveTopDefault}"></div>
                             </div>
+
+                            <div id="csEntranceRingSection">
+                                <hr style="border-color:#2a2f45;">
+                                <h4 style="margin:0 0 8px;font-size:13px;color:#9ca3af;">حلقة الصورة الرمزية + ارتفاع ثابت (إعلان الدخول فقط — اتركها فارغة لمسار الإطار العام أعلاه بلا تمدّد رأسي)</h4>
+                                <div style="display:flex;gap:8px;">
+                                    <div class="form-group" style="flex:1;"><label>ارتفاع الشريط الثابت (heightPx)</label><input type="text" inputmode="numeric" class="form-control" id="csFrameHeightPx" value="${ringDefaults.heightPx}"></div>
+                                    <div class="form-group" style="flex:1;"><label>مركز الصورة الرمزية — من اليمين (px)</label><input type="text" inputmode="decimal" class="form-control" id="csAvatarCenterRight" value="${ringDefaults.centerRightPx}"></div>
+                                    <div class="form-group" style="flex:1;"><label>مركز الصورة الرمزية — من الأعلى (px)</label><input type="text" inputmode="decimal" class="form-control" id="csAvatarCenterTop" value="${ringDefaults.centerTopPx}"></div>
+                                    <div class="form-group" style="flex:1;"><label>قطر الصورة الرمزية (px)</label><input type="text" inputmode="decimal" class="form-control" id="csAvatarSize" value="${ringDefaults.sizePx}"></div>
+                                </div>
+                                <div style="display:flex;gap:8px;">
+                                    <div class="form-group" style="flex:1;"><label>حشو النص — يمين (px)</label><input type="text" inputmode="decimal" class="form-control" id="csTextPadRight" value="${ringDefaults.textPadRight}"></div>
+                                    <div class="form-group" style="flex:1;"><label>حشو النص — يسار (px)</label><input type="text" inputmode="decimal" class="form-control" id="csTextPadLeft" value="${ringDefaults.textPadLeft}"></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -1824,6 +1844,7 @@ class AdminDashboard {
         const styleGroup = modal.querySelector('#csStyleGroup');
         const entrancePreviewSection = modal.querySelector('#csEntrancePreviewSection');
         const typeSelect = modal.querySelector('#csType');
+        const ringSection = modal.querySelector('#csEntranceRingSection');
         const toggleByType = () => {
             const isEntrance = typeSelect.value === 'entrance';
             bubbleSection.style.display = '';
@@ -1831,6 +1852,7 @@ class AdminDashboard {
             frameSectionTitle.textContent = isEntrance ? 'إطار صورة لإعلان الدخول (اختياري — بديل التدرّج أعلاه)' : 'إطار صورة للفقاعة (اختياري — فوق العنصر أعلاه)';
             styleGroup.style.display = isEntrance ? '' : 'none';
             entrancePreviewSection.style.display = isEntrance ? '' : 'none';
+            ringSection.style.display = isEntrance ? '' : 'none';
         };
         toggleByType();
         typeSelect.addEventListener('change', toggleByType);
@@ -1891,6 +1913,10 @@ class AdminDashboard {
             const outsetTop = csNumOrUndef('#csFrameOutsetTop'), outsetRight = csNumOrUndef('#csFrameOutsetRight'),
                 outsetBottom = csNumOrUndef('#csFrameOutsetBottom'), outsetLeft = csNumOrUndef('#csFrameOutsetLeft');
             const hasOutset = [outsetTop, outsetRight, outsetBottom, outsetLeft].some((v) => v !== undefined);
+            // ✅ feat/entrance-styles (ring-avatar): نفس منطق hasPad/hasOutset — avatar يختفي
+            // كلياً لو لم يُملأ شيء، فيبقى مسار الإطار العام (9-slice) يعمل كما هو بلا heightPx
+            const centerRightPx = csNumOrUndef('#csAvatarCenterRight'), centerTopPx = csNumOrUndef('#csAvatarCenterTop'), sizePx = csNumOrUndef('#csAvatarSize');
+            const hasAvatar = [centerRightPx, centerTopPx, sizePx].some((v) => v !== undefined);
             return {
                 slice: { top: csNum('#csFrameSliceTop'), right: csNum('#csFrameSliceRight'), bottom: csNum('#csFrameSliceBottom'), left: csNum('#csFrameSliceLeft') },
                 borderWidth: csNum('#csFrameBorderWidth'), padY: csNum('#csFramePadY'), padX: csNum('#csFramePadX'),
@@ -1902,7 +1928,11 @@ class AdminDashboard {
                 ornamentAnchor: modal.querySelector('#csOrnamentAnchor').value,
                 ornamentWidth: csNum('#csOrnamentWidth'), ornamentHeight: csNum('#csOrnamentHeight'),
                 ornamentOffsetX: csNum('#csOrnamentOffsetX'), ornamentOffsetY: csNum('#csOrnamentOffsetY'),
-                reserveTop: csNum('#csReserveTop')
+                reserveTop: csNum('#csReserveTop'),
+                heightPx: csNumOrUndef('#csFrameHeightPx'),
+                avatar: hasAvatar ? { centerRightPx: centerRightPx ?? 0, centerTopPx: centerTopPx ?? 0, sizePx: sizePx ?? 0 } : undefined,
+                textPadRight: csNumOrUndef('#csTextPadRight'),
+                textPadLeft: csNumOrUndef('#csTextPadLeft')
             };
         };
 
@@ -1918,7 +1948,7 @@ class AdminDashboard {
             if (!frameUrl) return null;
             const f = readBubbleFrameFields();
             return {
-                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset },
+                frame: { url: frameUrl, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset, heightPx: f.heightPx, avatar: f.avatar, textPadRight: f.textPadRight, textPadLeft: f.textPadLeft },
                 ornament: (liveOrnamentObjectUrl || orn.url) ? {
                     url: liveOrnamentObjectUrl || orn.url,
                     anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY
@@ -1979,7 +2009,7 @@ class AdminDashboard {
                 // ✅ JSON.stringify يُسقِط مفاتيح undefined تلقائياً — scale/minWidth/pad الفارغة
                 // (لم تُملأ بالنموذج) لا تصل الخادم إطلاقاً، فيبقى مخطط Mongoose (default:undefined)
                 // يُطبَّق كما هو بدل تخزين قيمة فارغة فعلية
-                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset });
+                basePayload.frame = JSON.stringify({ url: fr.url || null, slice: f.slice, borderWidth: f.borderWidth, padY: f.padY, padX: f.padX, textColor: f.textColor, scale: f.scale, minWidth: f.minWidth, pad: f.pad, outset: f.outset, heightPx: f.heightPx, avatar: f.avatar, textPadRight: f.textPadRight, textPadLeft: f.textPadLeft });
                 basePayload.ornament = JSON.stringify({ url: orn.url || null, anchor: f.ornamentAnchor, width: f.ornamentWidth, height: f.ornamentHeight, offsetX: f.ornamentOffsetX, offsetY: f.ornamentOffsetY });
                 basePayload.reserveTop = f.reserveTop;
             }

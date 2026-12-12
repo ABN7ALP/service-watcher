@@ -85,12 +85,55 @@ function entranceRoyalEffectHTML() {
     return '<div class="entrance-royal-rays" aria-hidden="true"></div><div class="entrance-royal-halo" aria-hidden="true"></div>';
 }
 
+// 🛡️ feat/entrance-styles (مراجعة ثانية: "حقول الفقاعة وحدها لا تضع الصورة الرمزية داخل الحلقة"):
+// مسار إطار مخصَّص لإعلان الدخول — بخلاف applyBubbleFrameStyle العام (تمدّد رأسي + أفقي معاً
+// بشريحة 4 جهات)، هذا ارتفاع ثابت بلا تمدّد رأسي إطلاقاً (slice top/bottom=0 صراحة) + قصّ أفقي
+// فقط من slice.right/left، والصورة الرمزية دائرة مطلقة الموضع داخل رسمة الحلقة (لا طفل flex
+// عادي). يُستدعى فقط حين frame.heightPx وframe.avatar كلاهما حاضران معاً (مفتاح التبديل)؛ غيابهما
+// يُبقي المستدعي على مساره العام (applyBubbleFrameStyle) أو الاحتياط اللوني (entranceTierClass)
+// بلا أي تغيير. toastEl يجب أن يحوي avatarWrapEl (.entrance-banner-av) وbodyEl (.entrance-banner-body)
+// كأبناء مباشرين فعلاً (نفس بنية renderEntranceBannerInnerHTML أعلاه بالضبط)
+function applyEntranceFrameStyle(toastEl, avatarWrapEl, bodyEl, frame) {
+    if (!frame || !frame.url || !frame.heightPx || !frame.avatar) return false;
+    const scale = frame.scale || 1;
+    const sliceRight = frame.slice?.right ?? 0;
+    const sliceLeft = frame.slice?.left ?? 0;
+
+    toastEl.style.position = 'relative';
+    toastEl.style.height = `${frame.heightPx}px`;
+    toastEl.style.background = 'transparent';
+    toastEl.style.borderStyle = 'solid';
+    toastEl.style.borderWidth = '0';
+    toastEl.style.borderImageSource = `url(${frame.url})`;
+    toastEl.style.borderImageSlice = `0 ${sliceRight} 0 ${sliceLeft} fill`;
+    toastEl.style.borderImageWidth = `0 ${(sliceRight * scale).toFixed(2)}px 0 ${(sliceLeft * scale).toFixed(2)}px`;
+    toastEl.style.borderImageRepeat = 'stretch';
+    toastEl.style.boxSizing = 'border-box';
+    toastEl.style.minWidth = frame.minWidth ? `${frame.minWidth}px` : '';
+    toastEl.style.padding = '0';
+    if (frame.textColor) toastEl.style.color = frame.textColor;
+
+    const av = frame.avatar;
+    avatarWrapEl.style.position = 'absolute';
+    avatarWrapEl.style.border = 'none';
+    avatarWrapEl.style.width = `${av.sizePx}px`;
+    avatarWrapEl.style.height = `${av.sizePx}px`;
+    avatarWrapEl.style.right = `${(av.centerRightPx - av.sizePx / 2).toFixed(2)}px`;
+    avatarWrapEl.style.top = `${(av.centerTopPx - av.sizePx / 2).toFixed(2)}px`;
+
+    bodyEl.style.paddingRight = `${frame.textPadRight ?? 0}px`;
+    bodyEl.style.paddingLeft = `${frame.textPadLeft ?? 0}px`;
+    bodyEl.style.maxWidth = 'none';
+    return true;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         ENTRANCE_STYLES,
         entranceTierClass,
         renderEntranceBannerInnerHTML,
         entranceParticlesLayerHTML,
-        entranceRoyalEffectHTML
+        entranceRoyalEffectHTML,
+        applyEntranceFrameStyle
     };
 }

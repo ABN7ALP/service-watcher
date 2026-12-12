@@ -80,7 +80,27 @@ const frameSchema = new mongoose.Schema({
             left: { type: Number, min: 0, max: 20, default: undefined }
         }, { _id: false }),
         default: undefined
-    }
+    },
+    // 🛡️ feat/entrance-styles (مراجعة ثانية: "حقول الفقاعة وحدها لا تضع الصورة الرمزية داخل
+    // الحلقة"): ثلاثتها معاً هي مفتاح التبديل لمسار إعلان الدخول المخصَّص (applyEntranceFrameStyle
+    // بـentrance-banner-render.js) بدل المسار العام (applyBubbleFrameStyle) — ارتفاع ثابت بلا
+    // تمدّد رأسي (الحدّ العلوي/السفلي صفر بـborder-image-slice، القصّ الأفقي فقط من slice.right/
+    // left أعلاه) + موضع دائرة الصورة الرمزية المطلق داخل رسمة الحلقة. غيابها التام يُبقي أي إطار
+    // حالي (الجولة الأولى: فقاعات وإعلانات دخول بسيطة) على applyBubbleFrameStyle العام كما هو تماماً
+    heightPx: { type: Number, min: 20, max: 160, default: undefined },
+    avatar: {
+        type: new mongoose.Schema({
+            centerRightPx: { type: Number, min: -50, max: 400, default: undefined },
+            centerTopPx: { type: Number, min: -50, max: 200, default: undefined },
+            sizePx: { type: Number, min: 10, max: 120, default: undefined }
+        }, { _id: false }),
+        default: undefined
+    },
+    // ✅ حشو جانب النص (px) — يُبعِد سطري الاسم/"دخل الغرفة" عن أطراف رسمة الحلقة والصورة
+    // الرمزية المطلقة؛ فيزيائي صراحة (يمين/يسار حقيقيان) لأن رسمة الإطار نفسها ثابتة الاتجاه
+    // بصرف النظر عن لغة الاسم المعروض فوقها، تماماً كبقية حقول الإطار (slice/pad/outset أعلاه)
+    textPadRight: { type: Number, min: 0, max: 300, default: undefined },
+    textPadLeft: { type: Number, min: 0, max: 300, default: undefined }
 }, { _id: false });
 
 const ornamentSchema = new mongoose.Schema({

@@ -2845,13 +2845,16 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             ${entranceParticlesLayerHTML(payload.style)}
         `;
-        // 🛡️ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"): صورة إطار حقيقية (frame.url) —
-        // نفس applyBubbleFrameStyle التي تُطبَّق على فقاعة الدردشة بالضبط (bubble-frame-render.js)،
-        // تُطبَّق هنا على الحبّة نفسها (border-image + padding تحل محل التدرّج) — الصورة أولاً،
-        // تدرّج CSS احتياطي فقط حين لا توجد (entranceTierClass أعلاه). الحركة (الانزلاق/اللمعة/
-        // الجزيئات/هالة الملكي) تبقى بالكود دوماً بصرف النظر عن وجود صورة
+        // 🛡️ مراجعة الأدمن ("الدخوليات صورة لا CSS مسطَّح"، ثم "حقول الفقاعة وحدها لا تضع
+        // الصورة الرمزية داخل الحلقة"): صورة إطار حقيقية (frame.url) — الحلقة المخصَّصة
+        // (applyEntranceFrameStyle: ارتفاع ثابت + صورة رمزية مطلقة الموضع) أولاً حين تتوفر كل
+        // بيانات الحلقة (heightPx+avatar)، وإلا applyBubbleFrameStyle العام (نفس مسار فقاعة
+        // الدردشة)، وإلا تدرّج CSS احتياطي (entranceTierClass أعلاه). الحركة (الانزلاق/اللمعة/
+        // الجزيئات/هالة الملكي) تبقى بالكود دوماً بصرف النظر عن أي من المسارات الثلاثة
         if (payload.frame && payload.frame.url) {
-            applyBubbleFrameStyle(wrap.querySelector('.room-entrance-toast'), { frame: payload.frame, ornament: payload.ornament });
+            const toastEl = wrap.querySelector('.room-entrance-toast');
+            const usedRing = applyEntranceFrameStyle(toastEl, wrap.querySelector('.entrance-banner-av'), wrap.querySelector('.entrance-banner-body'), payload.frame);
+            if (!usedRing) applyBubbleFrameStyle(toastEl, { frame: payload.frame, ornament: payload.ornament });
         }
         slot.appendChild(wrap);
         if (payload.style === 'royal') gfxShowRoyalEntranceEffect();
