@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const mongoose = require('mongoose');
 const setupMiddleware = require('./middleware/globalMiddleware');
 const setupErrorHandlers = require('./middleware/errorHandlers');
@@ -70,6 +71,18 @@ app.use((req, res, next) => {
 const STATIC_CACHE_OPTIONS = { maxAge: 31536000000, immutable: true }; // ✅ 31536000 ثانية بالضبط (1y تقريبية بـms تساوي 365.25 يوماً، لا 365)
 app.use('/js', express.static(path.join(__dirname, '../public/js'), STATIC_CACHE_OPTIONS));
 app.use('/dist', express.static(path.join(__dirname, '../public/dist'), STATIC_CACHE_OPTIONS));
+// 🛡️ chore/no-cdn: مكتبات الواجهة الخارجية (Chart.js/Cropper.js/canvas-confetti) تُخدَّم من
+// node_modules مباشرة بدل CDN خارجي — رقم الإصدار بالمسار نفسه (immutable 1y) كـ/js و/dist
+// أعلاه، فترقية الحزمة بـpackage.json تعني مساراً جديداً كلياً لا نسخة قديمة مخبّأة بالهاتف.
+// عميل Socket.IO لا يحتاج مساراً مماثلاً — socket.io الخادم نفسه يخدمه تلقائياً على
+// /socket.io/socket.io.js بإصدار يطابق خادمنا دوماً (serveClient لم يُعطَّل بـsocketService.js)
+const readVendorVersion = (pkg) => JSON.parse(fs.readFileSync(path.join(__dirname, `../node_modules/${pkg}/package.json`), 'utf8')).version;
+const chartjsVersion = readVendorVersion('chart.js');
+const cropperjsVersion = readVendorVersion('cropperjs');
+const confettiVersion = readVendorVersion('canvas-confetti');
+app.use(`/vendor/chart.js@${chartjsVersion}`, express.static(path.join(__dirname, '../node_modules/chart.js/dist'), STATIC_CACHE_OPTIONS));
+app.use(`/vendor/cropperjs@${cropperjsVersion}`, express.static(path.join(__dirname, '../node_modules/cropperjs/dist'), STATIC_CACHE_OPTIONS));
+app.use(`/vendor/canvas-confetti@${confettiVersion}`, express.static(path.join(__dirname, '../node_modules/canvas-confetti/dist'), STATIC_CACHE_OPTIONS));
 // يخدم باقي الملفات الثابتة (صور، vendor، إلخ) بتخزين مؤقت افتراضي عادي (لا immutable)
 // 🛡️ index:false ضروري — وإلا express.static يخدم public/index.html تلقائياً لطلب "/" قبل أن
 // يصل مسار "التقاط الكل" أسفل الملف إطلاقاً، فتظهر النسخة الأصلية بلا ?v= المحقونة دوماً
@@ -112,7 +125,6 @@ app.use('/api/client-compat', require('./routes/clientCompatRoutes')); // ✅ ro
 // مرة واحدة فقط عند الإقلاع (لا بكل طلب — index.html لا يتغيّر بنفس عملية التشغيل) — browser-gate.js
 // يُمرِّر نفس المعرّف بدوره لـgiftEngine.js/app.js (راجع تعليقه). بلا هذا الحقن تبقى هذي الروابط
 // الثلاثة تحت rendering عام 1y/immutable أعلاه فتُخدَّم نسخة قديمة مخبّأة بالهاتف للأبد بعد كل نشرة
-const fs = require('fs');
 const { resolveAppVersion } = require('./utils/appVersion');
 const appVersion = resolveAppVersion(process.env);
 console.log(`📦 appVersion (تخزين مؤقت الأصول الثابتة) = ${appVersion}`);

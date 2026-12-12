@@ -170,8 +170,9 @@ const setupMiddleware = (app) => {
         contentSecurityPolicy: {
             directives: {
                 ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-                // ✅ مصادر السكربتات: الموقع نفسه + مكتبة Socket.IO + مكتبات لوحة التحكم (Bootstrap/Chart.js عبر jsdelivr)
-                "script-src": ["'self'", "https://cdn.socket.io", "https://cdn.jsdelivr.net"],
+                // ✅ مصادر السكربتات: الموقع نفسه (Socket.IO/Chart.js/Cropper.js/canvas-confetti أصبحت
+                // مُستضافة محلياً — راجع server.js /vendor، طلب صريح chore/no-cdn) + Bootstrap (لوحة التحكم عبر jsdelivr)
+                "script-src": ["'self'", "https://cdn.jsdelivr.net"],
                 // ✅ مصادر الأنماط: الموقع نفسه (Font Awesome أصبحت مُستضافة محلياً — راجع
                 // public/vendor/fontawesome، طلب صريح) + خطوط جوجل + Bootstrap (لوحة التحكم)
                 // 'unsafe-inline' ضروري هنا لأن الواجهة تستخدم بكثرة style="..." مُولَّدة ديناميكياً عبر JS
