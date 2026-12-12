@@ -1238,11 +1238,12 @@ class AdminDashboard {
 
             const sourceLabel = { shop: 'المتجر', welcome: 'ترحيب', fanclub: 'نادي المعجبين', couple: 'الثنائي' };
             const typeLabel = { bubble: 'فقاعة دردشة', entrance: 'إعلان دخول' };
+            const styleLabel = { basic: 'عادي', bronze: 'برونزي', silver: 'فضي', gold: 'ذهبي', club: 'نادي', cp: 'كابل', royal: 'ملكي' };
             c.innerHTML = data.items.map(it => `
                 <div class="stat-card ${it.isActive ? 'success' : 'danger'}" style="flex-direction:column;align-items:flex-start;">
                     <div style="width:100%;">
                         <span class="${escapeHtml(it.cssClass)}" data-cosmetic-preview-id="${it._id}" style="display:inline-block;padding:4px 10px;border-radius:12px;font-size:12px;font-weight:900;">${escapeHtml(it.name)}</span>
-                        <div class="text-muted small" style="margin-top:6px;">${typeLabel[it.type] || it.type} — ${sourceLabel[it.source] || it.source}${it.fanClubTierLevel ? ` (مستوى ${it.fanClubTierLevel}+)` : ''}</div>
+                        <div class="text-muted small" style="margin-top:6px;">${typeLabel[it.type] || it.type} — ${sourceLabel[it.source] || it.source}${it.fanClubTierLevel ? ` (مستوى ${it.fanClubTierLevel}+)` : ''}${it.style ? ` · نمط: ${styleLabel[it.style] || it.style}` : ''}</div>
                         ${it.durations && it.durations.length ? `<div class="text-muted small">${it.durations.map(d => `${d.days} يوم: ${d.price} كوينز`).join(' · ')}</div>` : ''}
                     </div>
                     <div style="display:flex;gap:6px;margin-top:12px;">
@@ -1696,6 +1697,30 @@ class AdminDashboard {
                         </div>
                         <div class="form-group"><label>الاسم *</label><input type="text" class="form-control" id="csName" value="${escapeHtml(item?.name || '')}"></div>
                         <div class="form-group"><label>صنف CSS *</label><input type="text" class="form-control" id="csCssClass" value="${escapeHtml(item?.cssClass || '')}" placeholder="مثال: bubble-gold"></div>
+                        <div class="form-group" id="csStyleGroup">
+                            <label>نمط الدخولية</label>
+                            <select class="form-control" id="csStyle">
+                                <option value="">— بلا نمط —</option>
+                                <option value="basic" ${item?.style === 'basic' ? 'selected' : ''}>عادي</option>
+                                <option value="bronze" ${item?.style === 'bronze' ? 'selected' : ''}>برونزي · ترحيب/يومي</option>
+                                <option value="silver" ${item?.style === 'silver' ? 'selected' : ''}>فضي · متجر</option>
+                                <option value="gold" ${item?.style === 'gold' ? 'selected' : ''}>ذهبي · متجر</option>
+                                <option value="club" ${item?.style === 'club' ? 'selected' : ''}>نادي المعجبين</option>
+                                <option value="cp" ${item?.style === 'cp' ? 'selected' : ''}>الكابل</option>
+                                <option value="royal" ${item?.style === 'royal' ? 'selected' : ''}>ملكي · أجنحة وتاج</option>
+                            </select>
+                        </div>
+                        <div id="csEntrancePreviewSection">
+                            <iframe src="/admin/entrance-style-preview.html" id="csEntrancePreviewFrame" style="width:100%;height:160px;border:0;border-radius:10px;background:#0b0614;margin-bottom:10px;" title="معاينة حيّة لإعلان الدخول"></iframe>
+                            <button type="button" class="btn btn-secondary" id="csEntrancePreviewPlay" style="margin-bottom:10px;">شغّل المعاينة</button>
+                            <p class="text-muted small" id="csEntranceAdvancedToggle" style="cursor:pointer;text-decoration:underline;">متقدم: فيديو شفاف (لاحقاً)</p>
+                            <div id="csEntranceAdvancedSection" style="display:none;">
+                                <div class="form-group"><label>رابط الفيديو الشفاف (Cloudinary، اختياري — غير مُستخدَم بالعرض الفعلي بعد)</label>
+                                    <input type="text" class="form-control" id="csVideoUrl" value="${escapeHtml(item?.videoUrl || '')}" placeholder="https://res.cloudinary.com/...">
+                                </div>
+                                <div class="form-group"><label><input type="checkbox" id="csVideoAlpha" ${item?.videoAlpha ? 'checked' : ''}> الفيديو يحمل قناة شفافية (alpha)</label></div>
+                            </div>
+                        </div>
                         <div class="form-group"><label>المصدر *</label>
                             <select class="form-control" id="csSource">
                                 <option value="shop" ${!item || item?.source === 'shop' ? 'selected' : ''}>المتجر (يُشترى)</option>
@@ -1788,10 +1813,37 @@ class AdminDashboard {
 
         // ✅ قسم الإطار يظهر فقط لعنصر فقاعة دردشة — لا معنى له لإعلان دخول (CSS فقط دوماً)
         const bubbleSection = modal.querySelector('#csBubbleFrameSection');
+        const styleGroup = modal.querySelector('#csStyleGroup');
+        const entrancePreviewSection = modal.querySelector('#csEntrancePreviewSection');
         const typeSelect = modal.querySelector('#csType');
-        const toggleBubbleSection = () => { bubbleSection.style.display = typeSelect.value === 'bubble' ? '' : 'none'; };
-        toggleBubbleSection();
-        typeSelect.addEventListener('change', toggleBubbleSection);
+        const toggleByType = () => {
+            const isEntrance = typeSelect.value === 'entrance';
+            bubbleSection.style.display = isEntrance ? 'none' : '';
+            styleGroup.style.display = isEntrance ? '' : 'none';
+            entrancePreviewSection.style.display = isEntrance ? '' : 'none';
+        };
+        toggleByType();
+        typeSelect.addEventListener('change', toggleByType);
+
+        // ✅ feat/entrance-styles: "متقدم" مطوي افتراضياً — حقول الفيديو الشفاف غير مُستخدَمة
+        // بالعرض الفعلي بعد (جاهزية فقط)، فلا داعي لإظهارها دوماً وتشتيت الأدمن
+        const advancedToggle = modal.querySelector('#csEntranceAdvancedToggle');
+        const advancedSection = modal.querySelector('#csEntranceAdvancedSection');
+        advancedToggle.addEventListener('click', () => {
+            advancedSection.style.display = advancedSection.style.display === 'none' ? '' : 'none';
+        });
+
+        // ✅ نفس نمط pushLivePreview بإطارات الفقاعة أسفله — iframe من نفس الأصل، نداء
+        // window.epApplyLive مباشرة بلا postMessage (راجع entrance-style-preview.html/.js)
+        const entrancePreviewFrame = modal.querySelector('#csEntrancePreviewFrame');
+        let entrancePreviewReady = false;
+        const pushEntrancePreview = () => {
+            if (!entrancePreviewReady || !entrancePreviewFrame.contentWindow?.epApplyLive) return;
+            entrancePreviewFrame.contentWindow.epApplyLive({ style: modal.querySelector('#csStyle').value || 'basic' });
+        };
+        entrancePreviewFrame.addEventListener('load', () => { entrancePreviewReady = true; pushEntrancePreview(); });
+        modal.querySelector('#csStyle').addEventListener('change', pushEntrancePreview);
+        modal.querySelector('#csEntrancePreviewPlay').addEventListener('click', pushEntrancePreview);
 
         // 🛡️ hotfix/fix-cosmetic-admin-multipart: الحقول الرقمية قد تعرض أرقاماً هندية/فارسية
         // (١٨،۱۸) بإعدادات عربية — parseInt/parseFloat الإنجليزية تُعيدها NaN صامتاً فتختزل
@@ -1888,7 +1940,11 @@ class AdminDashboard {
                 type, name, cssClass, source, durations,
                 fanClubTierLevel: source === 'fanclub' ? (parseInt(csVal('#csFanClubTierLevel')) || null) : null,
                 sortOrder: parseInt(csVal('#csSortOrder')) || 0,
-                isActive: modal.querySelector('#csIsActive').checked
+                isActive: modal.querySelector('#csIsActive').checked,
+                // ✅ feat/entrance-styles: فقط لإعلان الدخول — فقاعة لا تملك هذي الحقول إطلاقاً
+                style: type === 'entrance' ? (modal.querySelector('#csStyle').value || null) : null,
+                videoUrl: type === 'entrance' ? (modal.querySelector('#csVideoUrl').value.trim() || null) : null,
+                videoAlpha: type === 'entrance' ? modal.querySelector('#csVideoAlpha').checked : false
             };
             // ✅ frame/ornament تُرسَلان فقط لعنصر فقاعة — url الحالي (لو وُجد ولا ملف جديد
             // مُختار) يُعاد كما هو كي لا يضيع عند تعديل حقول أخرى فقط؛ الخادم يستبدله بالرابط

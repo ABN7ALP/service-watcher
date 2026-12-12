@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<!--
+  Entrance style preview — loaded in an <iframe> (public/admin/admin.js, showCosmeticFormModal)
+  exactly like bubble-frame-preview.html: loads the REAL compiled stylesheet (dist/style.css) so
+  .room-entrance-toast/.style-* render with the exact production classes, no hand-approximated
+  CSS here. window.epApplyLive(cfg) is called directly by the parent (same-origin, no postMessage).
+-->
+<link rel="stylesheet" href="/dist/style.css">
+<style>
+    html, body { margin: 0; padding: 0; background: #0b0614; overflow: hidden; }
+    .ep-room-sim { position: relative; height: 160px; }
+    .ep-seats { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); display: flex; gap: 10px; }
+    .ep-seat { width: 28px; height: 28px; border-radius: 50%; border: 2px dashed #5b4a80; }
+    .ep-slot { position: absolute; right: 8px; top: 96px; max-width: 78vw; display: flex; justify-content: flex-end; }
+    .ep-fly-layer { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+</style>
+</head>
+<body>
+    <div class="ep-room-sim">
+        <div class="ep-seats" id="epSeats"></div>
+        <div class="ep-fly-layer" id="epFlyLayer"></div>
+        <div class="ep-slot" id="epSlot"></div>
+    </div>
+<!-- ✅ خارجي عمداً — CSP الحقيقية (script-src بلا 'unsafe-inline') تمنع أي <script> مضمَّن هنا -->
+<script src="/js/entrance-banner-render.js"></script>
+<script src="entrance-style-preview.js"></script>
+</body>
+</html>

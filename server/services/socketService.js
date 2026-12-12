@@ -2789,11 +2789,12 @@ socket.on('refreshBlockData', async () => {
                     if (room && room.host?.toString() !== socket.user._id.toString()) {
                         // 🛡️ feat/fanclub-v2-ui: دخول خفيف (مستوى 9+، عضوية نشطة) — يُرفَق هنا بنفس
                         // الحدث (لا حدث منفصل/طلب إضافي)، null لمن لا يستحقه فيبقى الإعلان العادي كما هو
-                        const { getFanClubBadgeMap, ENTRANCE_ANNOUNCE_MIN_LEVEL } = require('../controllers/fanClubController');
-                        const { isCosmeticActive } = require('../controllers/cosmeticController');
-                        const [badgeMap, cosmeticUser] = await Promise.all([
+                        const { getFanClubBadgeMap, ENTRANCE_ANNOUNCE_MIN_LEVEL, EXCLUSIVE_GIFT_MIN_LEVEL, LEGEND_FRAME_MIN_LEVEL } = require('../controllers/fanClubController');
+                        const { isCosmeticActive, getEntranceStyleMap } = require('../controllers/cosmeticController');
+                        const [badgeMap, cosmeticUser, entranceStyleMap] = await Promise.all([
                             getFanClubBadgeMap(room.host, [socket.user._id.toString()]),
-                            User.findById(socket.user._id).select('activeEntranceCosmeticClass activeEntranceCosmeticExpiresAt').lean()
+                            User.findById(socket.user._id).select('activeEntranceCosmeticClass activeEntranceCosmeticExpiresAt').lean(),
+                            getEntranceStyleMap()
                         ]);
                         const badge = badgeMap.get(socket.user._id.toString());
                         const canAnnounce = shouldAnnounceFanClubEntrance(roomId, socket.user._id.toString());
@@ -2802,10 +2803,19 @@ socket.on('refreshBlockData', async () => {
                         // إعلان نشط لدى المستخدم، بصرف النظر عن الغرفة). كلاهما يمرّان بنفس نافذة عدم
                         // التكرار (دقيقتان لكل غرفة+مستخدم) كي لا يُزعج دخول متكرر سريع بإعادة الاتصال
                         const fanClubEntrance = (badge && badge.active && badge.level >= ENTRANCE_ANNOUNCE_MIN_LEVEL && canAnnounce) ? badge : null;
-                        let entranceCosmeticClass = null;
-                        if (!fanClubEntrance && canAnnounce && cosmeticUser?.activeEntranceCosmeticClass
+                        // 🛡️ feat/entrance-styles: نمط الدخول الموحَّد يصل جاهزاً الآن (style/clubTier/
+                        // markText) بدل cssClass خام يُفسِّره العميل — نادي المعجبين فوق style:'club'
+                        // (لون الشريط يتبع مستوى النادي: ذهبي/بلاتيني/أسطوري)، وإلا عنصر الدخول النشط
+                        // (CosmeticItem.style، مُحلَّل عبر خريطة cssClass→style المخزَّنة بالذاكرة) —
+                        // عنصر قديم بلا style محدَّد صراحة (قبل هذا الحقل) يسقط لبرونزي احتياطاً
+                        let entranceStyle = null;
+                        if (fanClubEntrance) {
+                            const clubTier = fanClubEntrance.level >= LEGEND_FRAME_MIN_LEVEL ? 'legend'
+                                : fanClubEntrance.level >= EXCLUSIVE_GIFT_MIN_LEVEL ? 'platinum' : 'gold';
+                            entranceStyle = { style: 'club', clubTier, markText: clubTier === 'legend' ? '✦✦ أسطورة النادي' : '✦' };
+                        } else if (canAnnounce && cosmeticUser?.activeEntranceCosmeticClass
                             && isCosmeticActive(cosmeticUser.activeEntranceCosmeticExpiresAt)) {
-                            entranceCosmeticClass = cosmeticUser.activeEntranceCosmeticClass;
+                            entranceStyle = { style: entranceStyleMap[cosmeticUser.activeEntranceCosmeticClass] || 'bronze', clubTier: null, markText: null };
                         }
                         socket.to(`room-chat-${roomId}`).emit('user-entered-room', {
                             roomId,
@@ -2813,7 +2823,11 @@ socket.on('refreshBlockData', async () => {
                             username: socket.user.username,
                             profileImage: socket.user.profileImage,
                             fanClubEntrance,
-                            entranceCosmeticClass
+                            entranceStyle,
+                            level: socket.user.level || 1,
+                            // ✅ لا نظام علاقة ثنائي (Couple) فعلي بعد — المُصيِّر جاهز لنمط 'cp' لكن بلا
+                            // مصدر بيانات حقيقي حالياً، فتبقى null دوماً (راجع ملاحظة الفحص الأمني بوصف PR)
+                            partnerUsername: null
                         });
                     }
                 } catch (error) {

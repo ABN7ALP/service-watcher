@@ -104,6 +104,13 @@ const cosmeticItemSchema = new mongoose.Schema({
     cssClass: { type: String, required: true },
     imageUrl: { type: String, default: null },
     videoUrl: { type: String, default: null },
+    // ✅ feat/entrance-styles: دخولية إعلان الدخول فقط — يقود المُصيِّر المشترك (entrance-banner-
+    // render.js) مباشرة بدل الاعتماد على cssClass كمفتاح تصميم حر؛ null لعنصر لم يُهيَّأ بعد
+    // (يبقى على مساره القديم cssClass فقط بلا تأثير جديد). فقاعات (type:'bubble') لا تستخدمه إطلاقاً
+    style: { type: String, enum: ['basic', 'bronze', 'silver', 'gold', 'club', 'cp', 'royal', null], default: null },
+    // ✅ جاهزية فيديو مستقبلية فقط (لا استخدام فعلي بعد — راجع stackedAlphaVideoRenderer.js):
+    // alpha-video حقيقي (قناة شفافية مدمجة بالفيديو) بخلاف videoUrl العادي أعلاه
+    videoAlpha: { type: Boolean, default: false },
     source: { type: String, enum: ['shop', 'welcome', 'couple', 'fanclub'], required: true },
     // ✅ شراء المتجر فقط: مدد متعددة (7/30 يوماً مثلاً) بسعر مستقل لكل مدة — فارغة لأي مصدر آخر
     durations: [{
