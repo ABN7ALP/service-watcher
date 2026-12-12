@@ -36,7 +36,7 @@
             <div class="room-entrance-toast ${entranceTierClass(style, d.clubTier)}">
                 ${renderEntranceBannerInnerHTML({
                     style,
-                    avatarHtml: `<span class="avatar ava-init" style="--size:30px;--avi-bg:#7c3aed"><span class="avatar__initial">${DEMO_NAME[0]}</span></span>`,
+                    avatarHtml: `<span class="avatar ava-init" style="--size:100%;--avi-bg:#7c3aed"><span class="avatar__initial">${DEMO_NAME[0]}</span></span>`,
                     usernameSafe: d.nameOverride ? '' : DEMO_NAME,
                     nameOverrideHtml: d.nameOverride,
                     levelLabel: d.level ? `Lv${d.level}` : (d.clubTier ? 'ذهبي' : ''),
@@ -49,7 +49,10 @@
         if (frame && frame.url) {
             const toastEl = wrap.querySelector('.room-entrance-toast');
             const usedRing = applyEntranceFrameStyle(toastEl, wrap.querySelector('.entrance-banner-av'), wrap.querySelector('.entrance-banner-body'), frame);
-            if (!usedRing) applyBubbleFrameStyle(toastEl, { frame, ornament });
+            if (!usedRing) {
+                applyBubbleFrameStyle(toastEl, { frame, ornament });
+                toastEl.style.boxShadow = 'none';
+            }
         }
         slot.appendChild(wrap);
 

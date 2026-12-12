@@ -2833,7 +2833,10 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="room-entrance-toast ${entranceTierClass(payload.style, payload.clubTier)}">
                 ${renderEntranceBannerInnerHTML({
                     style: payload.style,
-                    avatarHtml: avatarHTML({ src: payload.profileImage, wrapStyle: '--size:30px' }),
+                    // ✅ مراجعة الأدمن ("الحلقة مقصوصة"): --size:100% لا رقم ثابت — تملأ .entrance-banner-av
+                    // الخارجي أياً كان مقاسه الفعلي (30px CSS الاحتياطي، 42px الملكي، أو sizePx الحلقة
+                    // المخصَّصة من applyEntranceFrameStyle) بدل صورة رمزية 30px ثابتة قد تفيض عن/تصغر دون حلقة التصميم الحقيقي
+                    avatarHtml: avatarHTML({ src: payload.profileImage, wrapStyle: '--size:100%' }),
                     usernameSafe,
                     nameOverrideHtml,
                     levelLabel: payload.clubTier
@@ -2854,7 +2857,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (payload.frame && payload.frame.url) {
             const toastEl = wrap.querySelector('.room-entrance-toast');
             const usedRing = applyEntranceFrameStyle(toastEl, wrap.querySelector('.entrance-banner-av'), wrap.querySelector('.entrance-banner-body'), payload.frame);
-            if (!usedRing) applyBubbleFrameStyle(toastEl, { frame: payload.frame, ornament: payload.ornament });
+            if (!usedRing) {
+                applyBubbleFrameStyle(toastEl, { frame: payload.frame, ornament: payload.ornament });
+                // ✅ مراجعة الأدمن: صورة إطار حقيقية تعني لا طلاء نمط خلفه إطلاقاً — تدرّج/توهّج
+                // entranceTierClass أعلاه بقي كصنف CSS على toastEl (لازم لحساب particles/wing)،
+                // فيجب مسح box-shadow توهّجه صراحة هنا (الخلفية/الحد سبق أن مُسِحا بـapplyBubbleFrameStyle)
+                toastEl.style.boxShadow = 'none';
+            }
         }
         slot.appendChild(wrap);
         if (payload.style === 'royal') gfxShowRoyalEntranceEffect();

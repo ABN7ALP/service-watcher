@@ -102,6 +102,7 @@ function applyEntranceFrameStyle(toastEl, avatarWrapEl, bodyEl, frame) {
     toastEl.style.position = 'relative';
     toastEl.style.height = `${frame.heightPx}px`;
     toastEl.style.background = 'transparent';
+    toastEl.style.boxShadow = 'none';
     toastEl.style.borderStyle = 'solid';
     toastEl.style.borderWidth = '0';
     toastEl.style.borderImageSource = `url(${frame.url})`;
@@ -112,6 +113,22 @@ function applyEntranceFrameStyle(toastEl, avatarWrapEl, bodyEl, frame) {
     toastEl.style.minWidth = frame.minWidth ? `${frame.minWidth}px` : '';
     toastEl.style.padding = '0';
     if (frame.textColor) toastEl.style.color = frame.textColor;
+
+    // ✅ مراجعة الأدمن ("طرف الحبّة يلاصق حافة الشاشة، الحلقة مقصوصة"): نفس حيلة outset+margin
+    // بـapplyBubbleFrameStyle بالضبط — أي بروز لرسمة الإطار (كالحلقة/زخرفة تتجاوز صندوق التقطيع
+    // عمداً) يُترجَم لهامش حقيقي يحجز مساحته فعلياً، فتبقى الحبّة الكاملة (بروزها مُضمَّناً) على
+    // بُعد 8px من حافة الشاشة (.gift-stage-join-slot) بدل أن تُقَصّ عندها أو عند حدود الصندوق نفسه
+    const fo = frame.outset;
+    if (fo) {
+        const oTop = fo.top ?? 0, oRight = fo.right ?? 0, oBottom = fo.bottom ?? 0, oLeft = fo.left ?? 0;
+        toastEl.style.borderImageOutset = `${oTop}px ${oRight}px ${oBottom}px ${oLeft}px`;
+        toastEl.style.margin = `${oTop}px ${oRight}px ${oBottom}px ${oLeft}px`;
+        toastEl.style.overflow = 'visible';
+    } else {
+        toastEl.style.borderImageOutset = '0';
+        toastEl.style.margin = '0';
+        toastEl.style.overflow = '';
+    }
 
     const av = frame.avatar;
     avatarWrapEl.style.position = 'absolute';
