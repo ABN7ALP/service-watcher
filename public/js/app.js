@@ -20926,6 +20926,26 @@ function redeemHoursLabel(nextEligibleAtIso) {
     return `${h} ساعة`;
 }
 
+// ✅ طلب صريح: موعد تحرّر فترة الأمان بتوقيت دمشق (لا نسبي) — يظهر للمستخدم تاريخ ووقت دقيقين
+function redeemReleaseDamascus(nextEligibleAtIso) {
+    if (!nextEligibleAtIso) return '';
+    try {
+        return new Date(nextEligibleAtIso).toLocaleString('ar-SY', {
+            timeZone: 'Asia/Damascus', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+        });
+    } catch (e) {
+        return new Date(nextEligibleAtIso).toLocaleString('ar-SY');
+    }
+}
+
+// ✅ سطر سبب واحد لرصيد beans_p الترويجي — حسابات مرتبطة و/أو هدايا بكوينز بونص/عروض
+function beansPReasonLine(d) {
+    if (d.beansPFromLinked > 0 && d.beansPFromBonus > 0) return 'من حسابات مرتبطة بحسابك ومن هدايا بكوينز هدية (بونص) أو عروض';
+    if (d.beansPFromLinked > 0) return 'من حساب أو حسابات مرتبطة بحسابك';
+    if (d.beansPFromBonus > 0) return 'من هدايا بكوينز هدية (بونص) أو عروض';
+    return '';
+}
+
 async function renderWalletRedeemTab(body) {
     body.innerHTML = `<div class="text-center text-gray-400 py-10"><i class="fas fa-spinner fa-spin"></i></div>`;
     try {
@@ -20941,7 +20961,7 @@ async function renderWalletRedeemTab(body) {
         const usdDisabled = !(d.beansWEligible > 0);
         const usdDisabledReason = d.beansWPending > 0
             ? `متاح خلال ${redeemHoursLabel(d.beansWNextEligibleAt)}`
-            : 'لا يوجد رصيد مؤهَّل للتحويل بعد';
+            : (d.beansP > 0 ? 'رصيدك الحالي ترويجي بالكامل — لا يتحوّل لدولار' : 'لا يوجد رصيد مؤهَّل للتحويل بعد');
 
         const draw = () => {
             body.innerHTML = `
@@ -20954,18 +20974,22 @@ async function renderWalletRedeemTab(body) {
                 </div>
                 <div class="space-y-1.5 mb-3">
                     <div class="flex items-center justify-between bg-gray-900/40 rounded-lg px-3 py-2 text-xs">
-                        <span class="text-gray-400">قابل للتحويل إلى دولار الآن</span>
+                        <span class="text-gray-400">قابل للاستبدال الآن</span>
                         <b class="text-green-400" dir="ltr">${fmtNum(d.beansWEligible)}</b>
                     </div>
                     ${d.beansWPending > 0 ? `
                     <div class="flex items-center justify-between bg-gray-900/40 rounded-lg px-3 py-2 text-xs">
-                        <span class="text-gray-400">قيد فترة الأمان</span>
-                        <span><b class="text-yellow-400" dir="ltr">${fmtNum(d.beansWPending)}</b> <span class="text-gray-500">— متاح خلال ${redeemHoursLabel(d.beansWNextEligibleAt)}</span></span>
+                        <span class="text-gray-400">ينتظر فترة الأمان</span>
+                        <span class="text-left"><b class="text-yellow-400" dir="ltr">${fmtNum(d.beansWPending)}</b> <span class="text-gray-500">— يصبح متاحاً في ${redeemReleaseDamascus(d.beansWNextEligibleAt)}</span></span>
                     </div>` : ''}
-                    <div class="flex items-center justify-between bg-gray-900/40 rounded-lg px-3 py-2 text-xs">
-                        <span class="text-gray-400 flex items-center gap-1.5">للاستخدام داخل التطبيق فقط <button type="button" id="redeem-beansp-help" class="text-gray-500 hover:text-gray-300"><i class="fas fa-circle-question"></i></button></span>
-                        <b class="text-gray-300" dir="ltr">${fmtNum(d.beansP)}</b>
-                    </div>
+                    ${d.beansP > 0 ? `
+                    <div class="bg-gray-900/40 rounded-lg px-3 py-2 text-xs">
+                        <div class="flex items-center justify-between">
+                            <span class="text-gray-400 flex items-center gap-1.5">ترويجي (لا يُسحَب) <button type="button" id="redeem-beansp-help" class="text-teal-400 font-bold">لماذا؟</button></span>
+                            <b class="text-gray-300" dir="ltr">${fmtNum(d.beansP)}</b>
+                        </div>
+                        <p class="text-gray-500 mt-1">${beansPReasonLine(d)}</p>
+                    </div>` : ''}
                 </div>
                 <p class="text-xs text-gray-400 mb-2">استبدله إلى</p>
                 <div class="grid grid-cols-2 gap-2 mb-3">

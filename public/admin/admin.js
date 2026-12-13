@@ -401,10 +401,10 @@ class AdminDashboard {
                         </div>
                         <div class="modal-body">
                             <div class="d-flex align-items-center gap-3 mb-4" style="border-bottom:1px solid #eee;padding-bottom:16px;">
-                                <img src="${user.profileImage}" style="width:85px;height:85px;border-radius:50%;object-fit:cover;border:3px solid var(--admin-primary);">
-                                <div style="flex:1;">
-                                    <h4 style="margin:0;">${escapeHtml(user.username)}</h4>
-                                    <p class="text-muted" style="margin:0;font-size:0.85rem;">${escapeHtml(user.email)} · ID: ${user.customId}</p>
+                                <img src="${user.profileImage || '/images/default-avatar.webp'}" onerror="this.onerror=null;this.src='/images/default-avatar.webp';" style="width:85px;height:85px;border-radius:50%;object-fit:cover;border:3px solid var(--admin-primary);flex-shrink:0;">
+                                <div style="flex:1;min-width:0;">
+                                    <h4 style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(user.username)}">${escapeHtml(user.username)}</h4>
+                                    <p class="text-muted" style="margin:0;font-size:0.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(user.email)}">${escapeHtml(user.email)} · ID: ${user.customId}</p>
                                     <div class="mt-2">
                                         ${user.isBanned ? `<span class="status-badge status-banned">محظور — ${escapeHtml(user.banReason || '')}</span>` : '<span class="status-badge status-online">نشط</span>'}
                                         ${user.isAdmin ? '<span class="status-badge status-pending">مدير</span>' : ''}
@@ -413,18 +413,18 @@ class AdminDashboard {
                                 </div>
                             </div>
 
-                            <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px;">
-                                <div class="stat-card success" style="padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">$${(user.balance || 0).toFixed(2)}</h3><p>الرصيد</p></div></div>
-                                <div class="stat-card warning" style="padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">${(user.coins || 0).toLocaleString()}</h3><p>الكوينز</p></div></div>
-                                <div class="stat-card primary" style="padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">${user.level}</h3><p>المستوى</p></div></div>
+                            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px;">
+                                <div class="stat-card success" style="flex:1 1 140px;min-width:140px;padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">$${(user.balance || 0).toFixed(2)}</h3><p>الرصيد</p></div></div>
+                                <div class="stat-card warning" style="flex:1 1 140px;min-width:140px;padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">${(user.coins || 0).toLocaleString()}</h3><p>الكوينز</p></div></div>
+                                <div class="stat-card primary" style="flex:1 1 140px;min-width:140px;padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">${user.level}</h3><p>المستوى</p></div></div>
                             </div>
 
                             ${beansBreakdown ? `
                             <h6><i class="fas fa-gem"></i> تفصيل الألماس (لماذا غير مؤهَّل للسحب؟)</h6>
-                            <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px;">
-                                <div class="stat-card success" style="padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.eligible || 0).toLocaleString()}</h3><p>مؤهَّل الآن للدولار</p></div></div>
-                                <div class="stat-card warning" style="padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.pending || 0).toLocaleString()}</h3><p>قيد فترة الأمان (${beansBreakdown.beanHoldHours}س)${beansBreakdown.nextEligibleAt ? ' — ' + formatDate(beansBreakdown.nextEligibleAt) : ''}</p></div></div>
-                                <div class="stat-card primary" style="padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.beansP || 0).toLocaleString()}</h3><p>ترويجي (لا يُسحَب أبداً)</p></div></div>
+                            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px;">
+                                <div class="stat-card success" style="flex:1 1 150px;min-width:150px;padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.eligible || 0).toLocaleString()}</h3><p>مؤهَّل الآن للدولار</p></div></div>
+                                <div class="stat-card warning" style="flex:1 1 150px;min-width:150px;padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.pending || 0).toLocaleString()}</h3><p>قيد فترة الأمان (${beansBreakdown.beanHoldHours}س)${beansBreakdown.nextEligibleAt ? ' — ' + formatDate(beansBreakdown.nextEligibleAt) : ''}</p></div></div>
+                                <div class="stat-card primary" style="flex:1 1 150px;min-width:150px;padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.beansP || 0).toLocaleString()}</h3><p>ترويجي (لا يُسحَب أبداً)</p></div></div>
                             </div>` : ''}
 
                             <h6><i class="fas fa-history"></i> آخر المعاملات</h6>

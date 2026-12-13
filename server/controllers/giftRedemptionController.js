@@ -74,6 +74,23 @@ async function getBeansWBreakdown(userId, holdHours, session) {
     return { eligible, pending, nextEligibleAt };
 }
 
+// ✅ مراجعة UX v2 (بند "لماذا ترويجي؟"): سبب وجود beans_p لعرضه للمستخدم — مجموع من حسابات
+// مرتبطة (meta.linked، راجع buildGiftWalletEntries) مقابل مجموع من كوينز بونص/عروض عادية
+async function getBeansPReasonBreakdown(userId, session) {
+    let matchUserId = userId;
+    try { matchUserId = new mongoose.Types.ObjectId(userId); } catch (e) { /* test fixtures use non-ObjectId ids */ }
+    const query = LedgerEntry.aggregate([
+        { $match: { user: matchUserId, wallet: 'beans_p' } },
+        { $group: { _id: { $ifNull: ['$meta.linked', false] }, total: { $sum: '$delta' } } }
+    ]);
+    const rows = await (session ? query.session(session) : query);
+    let fromLinked = 0, fromBonus = 0;
+    for (const row of rows) {
+        if (row._id === true) fromLinked += row.total; else fromBonus += row.total;
+    }
+    return { fromLinked, fromBonus };
+}
+
 // ✅ مراجعة ما قبل الدمج v2 (البند 3): عرض الإطلاق (payoutLaunchPct) يُطبَّق فقط بين
 // payoutLaunchStartsAt وpayoutLaunchEndsAt معاً — قبل بدء العرض (أو إن لم يبدأ أصلاً،
 // payoutLaunchStartsAt=null بالافتراضي) تُطبَّق basePct/highPct العادية، بصرف النظر عن أن
@@ -98,6 +115,7 @@ exports.getRedeemableGifts = async (req, res) => {
         const coinsIfRedeemed = user.walletBeansW + user.walletBeansP;
 
         const { eligible: eligibleForUsd, pending: pendingForUsd, nextEligibleAt } = await getBeansWBreakdown(userId, settings.beanHoldHours, null);
+        const { fromLinked: beansPFromLinked, fromBonus: beansPFromBonus } = await getBeansPReasonBreakdown(userId, null);
         const ratePercent = currentPayoutRatePercent(settings, user.level);
         const usdIfRedeemed = (eligibleForUsd * ratePercent) / 100 / settings.coinsPerUsd;
 
@@ -121,6 +139,8 @@ exports.getRedeemableGifts = async (req, res) => {
                 beansWPending: pendingForUsd,
                 beansWNextEligibleAt: nextEligibleAt,
                 beansP: user.walletBeansP,
+                beansPFromLinked,
+                beansPFromBonus,
                 history
             }
         });
@@ -220,4 +240,5 @@ exports.redeemGifts = async (req, res) => {
 // ✅ مُصدَّرة للاختبار المباشر (منطق صِرف — راجع server/utils/__tests__)
 exports.getEligibleBeansWForUsd = getEligibleBeansWForUsd;
 exports.getBeansWBreakdown = getBeansWBreakdown;
+exports.getBeansPReasonBreakdown = getBeansPReasonBreakdown;
 exports.currentPayoutRatePercent = currentPayoutRatePercent;
