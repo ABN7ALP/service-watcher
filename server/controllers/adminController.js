@@ -597,6 +597,14 @@ exports.saveGift = async (req, res) => {
     const { giftId } = req.params;
     const { admin } = req;
 
+    // ✅ feat/missing-admin-controls: الطلب (JSON أو multipart) يرسل luckyTier مسطّحة (قيد
+    // multer لا يدعم ترقيم body[lucky][tier])، enum بـGift.lucky.tier يرفض أي قيمة غير
+    // null/normal/medium/premium فلا حاجة لتحقق إضافي هنا
+    if ('luckyTier' in giftData) {
+      giftData.lucky = { tier: giftData.luckyTier || null };
+      delete giftData.luckyTier;
+    }
+
     if (req.file) {
       try {
         const { assertRealType, uploadGiftVideo } = require('../utils/cloudinary');
@@ -1006,6 +1014,43 @@ exports.seedLuckyGiftPool = async (req, res) => {
       admin: req.admin._id, action: 'seed_lucky_gift_pool', details: { tier, amount }, severity: 'warning', ipAddress: req.ip
     });
     res.json({ success: true, message: 'تم تحديث صندوق الفئة', pool });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ✅ feat/missing-admin-controls: نظرة شاملة للوحة "هدايا الحظ" — الفئات الحالية (للتحرير)،
+// رصيد صندوق كل فئة، وأحدث المكاسب الكبيرة (×10 فأعلى) لمراقبة استنزاف الصندوق
+exports.getLuckyGiftOverview = async (req, res) => {
+  try {
+    const SystemSettings = require('../models/SystemSettings');
+    const LuckyGiftPool = require('../models/LuckyGiftPool');
+    const LuckyGiftLog = require('../models/LuckyGiftLog');
+
+    const settings = await SystemSettings.getSettings();
+    const tiers = ['normal', 'medium', 'premium'];
+    const pools = await Promise.all(tiers.map((tier) => LuckyGiftPool.getOrCreate(tier)));
+
+    const recentBigWins = await LuckyGiftLog.find({ paidMultiplier: { $gte: 10 } })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .populate('sender', 'username customId')
+      .populate('gift', 'name imageUrl');
+
+    res.json({
+      success: true,
+      luckyGiftTiers: settings.luckyGiftTiers,
+      pools: pools.map((p) => ({ tier: p.tier, poolBalance: p.poolBalance })),
+      recentBigWins: recentBigWins.map((w) => ({
+        user: w.sender?.username || '-',
+        gift: w.gift?.name || '-',
+        giftImage: w.gift?.imageUrl || '',
+        multiplier: w.paidMultiplier,
+        amount: w.winAmount,
+        tier: w.tier,
+        createdAt: w.createdAt
+      }))
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

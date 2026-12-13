@@ -30,6 +30,7 @@
                 <li class="menu-item" data-page="agents"><i class="fas fa-handshake"></i><span>وكلاء الشحن</span></li>
                 <li class="menu-item" data-page="hostpool"><i class="fas fa-microphone-lines"></i><span>مسبح المضيفين</span></li>
                 <li class="menu-item" data-page="gifts"><i class="fas fa-gifts"></i><span>إدارة الهدايا</span></li>
+                <li class="menu-item" data-page="luckygifts"><i class="fas fa-dice"></i><span>هدايا الحظ</span></li>
                 <li class="menu-item" data-page="cosmetics"><i class="fas fa-comment-dots"></i><span>الفقاعات وإعلانات الدخول</span></li>
                 <li class="menu-item" data-page="checkin"><i class="fas fa-calendar-check"></i><span>هدايا الدخول اليومي</span></li>
                 <li class="menu-item" data-page="announcements"><i class="fas fa-bullhorn"></i><span>نوافذ الإعلانات</span></li>
@@ -199,6 +200,14 @@
                     <button class="btn btn-primary" id="addGiftBtn"><i class="fas fa-plus"></i> إضافة هدية</button>
                 </div>
                 <div id="giftsGridContainer" class="stats-grid"></div>
+            </div>
+
+            <!-- ✅ feat/missing-admin-controls: هدايا الحظ — فئات/احتمالات/صندوق/أحدث المكاسب -->
+            <div id="luckygifts-page" class="page">
+                <div class="page-header">
+                    <h1><i class="fas fa-dice"></i> هدايا الحظ</h1>
+                </div>
+                <div id="luckyGiftsContainer"></div>
             </div>
 
             <!-- Cosmetics (bubbles + entrance announcements) -->

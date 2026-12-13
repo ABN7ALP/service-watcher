@@ -31,7 +31,9 @@ function dcpCoinIconEl(size) {
   <ellipse cx="23" cy="20" rx="9" ry="4.5" fill="#fffbea" opacity=".55" transform="rotate(-25 23 20)"/>
 </svg>`;
     const svg = wrap.firstElementChild;
-    svg.style.filter = 'drop-shadow(0 0 8px rgba(251,191,36,.6))';
+    // 🐛 مراجعة المالك: توهّج drop-shadow يبرز خارج صندوق الأيقونة الصغيرة (شريط الأيام/تيزر
+    // اليوم 7) فيُقصّ بحدّة عند حافة أي حاوية overflow:hidden — يبقى فقط بالعرض الكبير بالواجهة
+    if (size >= 40) svg.style.filter = 'drop-shadow(0 0 8px rgba(251,191,36,.6))';
     return svg;
 }
 
@@ -208,6 +210,28 @@ function dcpRewardTextShort(reward) {
     return '';
 }
 
+// ✅ feat/missing-admin-controls: "تيزر" يوم 7 — جائزته الحقيقية ظاهرة دوماً (حتى قبل الوصول
+// إليه) بدل أن تبقى مجهولة خلف أيقونة الشريط المصغَّرة فقط؛ لا تيزر منفصل يوم أن يكون اليوم 7
+// هو اليوم الحالي نفسه (الجائزة الكبيرة بالواجهة/القبّة تكفي، لا تكرار)
+function dcpDay7TeaserEl(data) {
+    const day7 = (data.cycle || []).find((d) => d.day === 7);
+    if (!day7 || day7.isToday) return null;
+    const wrap = document.createElement('div');
+    Object.assign(wrap.style, {
+        display: 'flex', alignItems: 'center', gap: '10px', margin: '8px 4px 4px',
+        padding: '8px 10px', borderRadius: '14px', background: 'rgba(255,255,255,.07)',
+        border: '1px dashed rgba(253,230,138,.55)', position: 'relative', zIndex: '1', overflow: 'hidden'
+    });
+    const glyph = dcpRewardGlyphEl(day7.reward, 34);
+    Object.assign(glyph.style, { flexShrink: '0' });
+    wrap.appendChild(glyph);
+    const label = document.createElement('span');
+    label.textContent = `اليوم 7: ${dcpRewardTextShort(day7.reward)}`;
+    Object.assign(label.style, { fontSize: '12.5px', color: '#fde68a', fontWeight: '700' });
+    wrap.appendChild(label);
+    return wrap;
+}
+
 function dcpCloseButton() {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -330,6 +354,9 @@ function dcpBuildSpotlight(card, data, opts) {
     });
     card.appendChild(strip);
 
+    const teaser = dcpDay7TeaserEl(data);
+    if (teaser) card.appendChild(teaser);
+
     card.appendChild(dcpClaimButton(data, opts, { btnTop: '#fde68a', btnBottom: '#f59e0b', btnShadow: '#92400e' }));
 }
 
@@ -418,6 +445,9 @@ function dcpBuildDome(card, data, opts, theme) {
         row.appendChild(tag);
     });
     arch.appendChild(row);
+
+    const teaser = dcpDay7TeaserEl(data);
+    if (teaser) arch.appendChild(teaser);
 
     arch.appendChild(dcpClaimButton(data, opts, { btnTop: '#fde68a', btnBottom: secondary, btnShadow: primary }));
     card.appendChild(arch);
