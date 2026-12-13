@@ -8171,6 +8171,10 @@ body.gfx-weak-device.in-voice-room .pk__computing {
     transition: max-height .25s ease, opacity .2s ease;
 }
 #gsheet-lucky-banner.show { max-height: 56px; opacity: 1; }
+/* ✅ مراجعة PR #193 (الجولة الأخيرة — بند 3): زوايا الشيت العلوية تُسطَّح (0) وقت ظهور البانر
+   كي يُقرآ الاثنان كقطعة واحدة متصلة بلا نتوء مستدير بينهما */
+.gsheet-shell.lucky-attached .gsheet { border-radius: 0 0 0 0; }
+@media (min-width: 768px) { .gsheet-shell.lucky-attached .gsheet { border-radius: 0 0 22px 22px; } }
 .lucky-gift-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .lucky-gift-banner-text { flex: 1; font-size: 12px; font-weight: 800; color: #fde68a; }
 .lucky-gift-rules-link {

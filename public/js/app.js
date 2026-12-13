@@ -16974,7 +16974,9 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
         const FANCLUB_CAT = { k: 'fanclub', name: 'النادي', v: '--g-legend' };
         let fanClubCatVisible = false;
         let exclusiveGiftTiles = [];
-        const activeCats = () => [...GSHEET_CATS, ...(fanClubCatVisible ? [FANCLUB_CAT] : []), ...(luckyCatVisible ? [LUCKY_CAT] : [])];
+        // 🛡️ مراجعة PR #193 (الجولة الأخيرة — بند 1): تبويب "🍀 حظ" أول تبويب فعلياً (أقصى اليمين
+        // بالـRTL) قبل كل الفئات الأخرى — بقية التبويبات تحافظ على ترتيبها الحالي فيما بينها
+        const activeCats = () => [...(luckyCatVisible ? [LUCKY_CAT] : []), ...GSHEET_CATS, ...(fanClubCatVisible ? [FANCLUB_CAT] : [])];
         if (roomId !== 'main') {
             roomPromise.then(async (roomResult) => {
                 const hostId = roomResult?.host?._id || roomResult?.host;
@@ -17085,18 +17087,23 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             });
         }
 
-        // 🛡️ مراجعة PR #193 (بند C): البانر امتداد مُلحَق بأعلى حافة الشيت نفسه (لا صندوق منفصل) —
-        // ينزلق للأسفل فوق الشيت عند اختيار هدية حظ، ويُطوى عند اختيار أي هدية أخرى
+        // 🛡️ مراجعة PR #193 (بند C + الجولة الأخيرة — بند 3): البانر امتداد مُلحَق بأعلى حافة
+        // الشيت نفسه (لا صندوق منفصل) — ينزلق للأسفل فوق الشيت عند اختيار هدية حظ، ويُطوى عند
+        // اختيار أي هدية أخرى. .lucky-attached على .gsheet-shell تُسطّح زوايا الشيت العلوية
+        // (تصفير radius) وقت ظهور البانر كي يُقرآ البانر+الشيت كقطعة واحدة بلا أي نتوء مستدير
         function renderLuckyBanner() {
             const box = document.getElementById('gsheet-lucky-banner');
+            const shell = box ? box.closest('.gsheet-shell') : null;
             if (!box) return;
             if (tab === 'lucky' && sel && sel.lucky && sel.lucky.tier) {
                 const maxMultiplier = sel.lucky.tier === 'premium' ? 1000 : (sel.lucky.tier === 'medium' ? 500 : 100);
                 box.innerHTML = LuckyGiftUI.bannerHTML(sel.lucky.tier, maxMultiplier);
                 LuckyGiftUI.wireBannerControls(box);
                 requestAnimationFrame(() => box.classList.add('show'));
+                shell?.classList.add('lucky-attached');
             } else {
                 box.classList.remove('show');
+                shell?.classList.remove('lucky-attached');
             }
         }
 

@@ -213,15 +213,33 @@
         setTimeout(cleanup, 4200);
     }
 
-    // ✅ جملة الإعلان الموحَّدة — bdi/dir="ltr" حول "×N" تحديداً (لا الجملة كاملة) يمنع خوارزمية
-    // Unicode Bidi من قلب ترتيب الرمز والرقم بصرياً داخل سياق عربي محيط (مشكلة تظهر حتى بنص
-    // عادي textContent، لا الهيكلة وحدها — راجع تعليق <bdi dir="ltr"> المشابه بـapp.js)
-    // 🛡️ مراجعة PR #193 (بند 5): القص لاسم طويل جداً يتم هنا بـJS قبل الإدراج (لا يُترَك لقصّ
-    // المتصفح التلقائي text-overflow:ellipsis)، فلا يسقط القص وسط/جوار نطاق bdi المعزول للمضاعف
-    function luckyResultLineHTML({ senderUsername, multiplier, giftName, winAmount }) {
+    // 🛡️ مراجعة PR #193 (الجولة الأخيرة — بند 2): مُنشئ DOM واحد فقط (لا innerHTML/قوالب سلاسل
+    // منفصلة) تشترك فيه الأسطر الثلاثة كلها — ترتيب العقد الحقيقي بالـDOM هو بالضبط: [أيقونة]
+    // bdi(الاسم) " ربح " bdi(dir=ltr، ×المضاعف) " من " bdi(اسم الهدية) " (" bdi(dir=ltr، المبلغ)
+    // " كوينز)" — بناء عقدة فعلية (لا سلسلة HTML) يضمن ترتيب الإدراج المنطقي بلا أي لبس إنشائه
+    // عبر دمج سلسلة نصية. إصلاح تشكيل الخط (font-family: Arial بالـCSS لنفس عناصر bdi) يبقى
+    // قائماً أيضاً كطبقة حماية إضافية مستقلة — لا علاقة له بترتيب العقد هنا
+    function buildLuckyResultLineFragment({ senderUsername, multiplier, giftName, winAmount }, icon) {
         const name = String(senderUsername || '');
         const safeName = name.length > 16 ? name.slice(0, 16) + '…' : name;
-        return `🍀 ${escapeHtml(safeName)} ربح <bdi dir="ltr">×${multiplier}</bdi> من ${escapeHtml(giftName)} (<bdi dir="ltr">${(winAmount || 0).toLocaleString('en-US')}</bdi> كوينز)`;
+        const frag = document.createDocumentFragment();
+        const text = (s) => frag.appendChild(document.createTextNode(s));
+        const bdi = (s, ltr) => {
+            const el = document.createElement('bdi');
+            if (ltr) el.dir = 'ltr';
+            el.textContent = s;
+            frag.appendChild(el);
+        };
+        text(`${icon} `);
+        bdi(safeName, false);
+        text(' ربح ');
+        bdi(`×${multiplier}`, true);
+        text(' من ');
+        bdi(String(giftName || ''), false);
+        text(' (');
+        bdi((winAmount || 0).toLocaleString('en-US'), true);
+        text(' كوينز)');
+        return frag;
     }
 
     // ✅ سطر ذهبي بدردشة الغرفة (×10 فصاعداً) — عنصر مستقل خفيف، لا يمر عبر appendRoomChatMessage
@@ -230,7 +248,7 @@
         if (!box) return;
         const el = document.createElement('div');
         el.className = 'room-chat-message lucky-gift-chat-line';
-        el.innerHTML = luckyResultLineHTML(payload);
+        el.appendChild(buildLuckyResultLineFragment(payload, '🍀'));
         box.appendChild(el);
         box.scrollTop = box.scrollHeight;
     }
@@ -239,7 +257,7 @@
     function showTopRoomBanner(payload) {
         const el = document.createElement('div');
         el.className = 'lucky-gift-top-room-banner';
-        el.innerHTML = luckyResultLineHTML(payload);
+        el.appendChild(buildLuckyResultLineFragment(payload, '🍀'));
         document.body.appendChild(el);
         setTimeout(() => el.remove(), 4500);
     }
@@ -248,7 +266,9 @@
     function showGlobalMarquee(payload) {
         const el = document.createElement('div');
         el.className = 'lucky-gift-global-marquee';
-        el.innerHTML = `<span>📣 ${escapeHtml(payload.senderUsername)} ربح <bdi dir="ltr">×${payload.multiplier}</bdi> من وردة الحظ!</span>`;
+        const span = document.createElement('span');
+        span.appendChild(buildLuckyResultLineFragment(payload, '📣'));
+        el.appendChild(span);
         document.body.appendChild(el);
         setTimeout(() => el.remove(), 6200);
     }
