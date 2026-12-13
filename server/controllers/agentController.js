@@ -255,9 +255,18 @@ exports.transfer = async (req, res) => {
         }
 
         const io = req.app.get('socketio');
-        const agentUser = await User.findById(agentUserId).select('username');
-        if (io && toUser.socketId) {
-            io.to(toUser.socketId).emit('coinsReceived', { from: agentUser.username, coins: coinsInt });
+        const [agentUser, freshToUser] = await Promise.all([
+            User.findById(agentUserId).select('username'),
+            User.findById(toUser._id).select('coins socketId')
+        ]);
+        // 🐛 إصلاح جوهري: كان يُبَثّ 'coinsReceived' فقط (لا مستمع له بالعميل إطلاقاً — راجع
+        // public/js/app.js) فلا يتحدّث رصيد المستلم بالهيدر لحظياً رغم اكتمال القيد بقاعدة
+        // البيانات فعلياً (walletService.post أعلاه ذرّي وصحيح منذ أول إصدار لهذي الميزة؛ العلّة
+        // بثّ العميل لا الرصيد الفعلي) — الآن يُبَثّ 'coinsUpdated' أيضاً، نفس الحدث الذي يعتمده
+        // كل مسار آخر يُحدِّث الرصيد من السيرفر (هدايا/شحن/استرداد/إدارة)
+        if (io && freshToUser?.socketId) {
+            io.to(freshToUser.socketId).emit('coinsReceived', { from: agentUser.username, coins: coinsInt });
+            io.to(freshToUser.socketId).emit('coinsUpdated', { newCoins: freshToUser.coins });
         }
         await sendBotMessage(io, toUser._id, `💰 وصلتك ${coinsInt.toLocaleString('en-US')} كوينز من الوكيل ${agentUser.username}`);
 

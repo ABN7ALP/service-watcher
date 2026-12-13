@@ -148,11 +148,24 @@ exports.getUserDetails = async (req, res) => {
     const pinUser = await User.findById(userId).select('withdrawalPin');
     const hasWithdrawalPin = !!pinUser?.withdrawalPin;
 
+    // 🛡️ hotfix (استبدال البينز بالدولار): تفصيل حيّ لمؤهَّل الآن/قيد فترة الأمان/ترويجي —
+    // نفس منطق giftRedemptionController.getBeansWBreakdown بالضبط، كي يرى الأدمن سبب "لا يوجد
+    // شيء مؤهَّل" لحساب مستخدم محدَّد مباشرةً هنا بدل الحاجة لاستعلام قاعدة بيانات يدوي
+    const { getBeansWBreakdown } = require('./giftRedemptionController');
+    const SystemSettings = require('../models/SystemSettings');
+    const settings = await SystemSettings.getSettings();
+    const beansBreakdown = await getBeansWBreakdown(userId, settings.beanHoldHours, null);
+
     res.json({
       success: true,
       user,
       transactions,
-      hasWithdrawalPin
+      hasWithdrawalPin,
+      beansBreakdown: {
+        ...beansBreakdown,
+        beansP: user.walletBeansP || 0,
+        beanHoldHours: settings.beanHoldHours
+      }
     });
 
   } catch (error) {

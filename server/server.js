@@ -150,6 +150,9 @@ mongoose.connect(process.env.MONGODB_URI)
         // — تحكّم مُشغِّل صريح عبر IMAGE_URL_CLEANUP (off|dry|apply)، إضافي بالكامل ولا يحجب شيئاً
         await require('./utils/imageUrlCleanupJob').resolveStartup();
 
+        // 🛡️ hotfix: تدقيق دفاعي لشحن الوكلاء (راجع agentTopupRepairJob.js) — AGENT_TOPUP_REPAIR=off|dry|apply
+        await require('./utils/agentTopupRepairJob').resolveStartup();
+
         // 🛡️ fanclub-v2: يُعيد حساب عدّادي User.fanClub.memberCount/activeCount تصحيحاً دورياً —
         // إضافي بالكامل تماماً كترحيل المتابعة أعلاه (راجع fanClubV2Migration.js)
         await require('./utils/fanClubV2Migration').resolveMigrationStartup();

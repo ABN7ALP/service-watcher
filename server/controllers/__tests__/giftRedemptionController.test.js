@@ -79,6 +79,17 @@ function wireMocks(db) {
             .sort((a, b) => a.createdAt - b.createdAt);
         return chainable(rows);
     });
+    // ✅ getBeansPReasonBreakdown (مراجعة UX v2 — "لماذا ترويجي؟") — محاكاة بسيطة لمجموع beans_p
+    // مقسَّماً حسب meta.linked، بما يكفي للاختبارات (لا $match/$group حقيقي، فقط نفس الناتج)
+    jest.spyOn(LedgerEntry, 'aggregate').mockImplementation((pipeline) => {
+        const match = pipeline[0].$match;
+        const rows = db.ledger.filter(e => String(e.user) === String(match.user) && e.wallet === match.wallet);
+        let fromLinked = 0, fromBonus = 0;
+        for (const row of rows) {
+            if (row.meta?.linked) fromLinked += row.delta; else fromBonus += row.delta;
+        }
+        return chainable([{ _id: true, total: fromLinked }, { _id: false, total: fromBonus }].filter(r => r.total !== 0));
+    });
     jest.spyOn(GiftRedemption, 'create').mockImplementation((docs) => {
         const arr = Array.isArray(docs) ? docs : [docs];
         return Promise.resolve(arr.map((d, i) => ({ ...d, _id: `gr_${i}` })));
@@ -181,6 +192,51 @@ describe('getEligibleBeansWForUsd — طابور FIFO محاسبي', () => {
         seedLedger(db, { wallet: 'beans_w', delta: 200, ageHours: 10 }); // غير مؤهَّلة
         wireMocks(db);
         expect(await getEligibleBeansWForUsd('u1', 72, null)).toBe(400);
+    });
+
+    // ✅ حدّا النافذة بالضبط: الشرط <= (راجع getEligibleBeansWForUsd) — عمرها بالضبط holdHours
+    // (أو أقدم بأي قدر، حتى مللي ثانية) مؤهَّل، وما دونه بقليل غير مؤهَّل بعد
+    test('حدّ النافذة: عمر مطابق تماماً لـholdHours مؤهَّل (الشرط <= لا <)', async () => {
+        const db = makeDb();
+        seedLedger(db, { wallet: 'beans_w', delta: 700, ageHours: 72 });
+        wireMocks(db);
+        expect(await getEligibleBeansWForUsd('u1', 72, null)).toBe(700);
+    });
+
+    test('حدّ النافذة: عمر أقل من holdHours بقليل (36 ثانية) غير مؤهَّل بعد', async () => {
+        const db = makeDb();
+        seedLedger(db, { wallet: 'beans_w', delta: 700, ageHours: 72 - 0.01 });
+        wireMocks(db);
+        expect(await getEligibleBeansWForUsd('u1', 72, null)).toBe(0);
+    });
+});
+
+describe('getBeansPReasonBreakdown — سبب الرصيد الترويجي (حساب مرتبط مقابل بونص/عروض)', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('كله من حساب مرتبط: fromLinked فقط', async () => {
+        const db = makeDb();
+        db.ledger.push({ user: 'u1', wallet: 'beans_p', delta: 900, meta: { linked: true }, createdAt: new Date() });
+        wireMocks(db);
+        const { getBeansPReasonBreakdown } = require('../giftRedemptionController');
+        expect(await getBeansPReasonBreakdown('u1', null)).toEqual({ fromLinked: 900, fromBonus: 0 });
+    });
+
+    test('كله من بونص/عروض عادية (بلا meta.linked): fromBonus فقط', async () => {
+        const db = makeDb();
+        db.ledger.push({ user: 'u1', wallet: 'beans_p', delta: 300, meta: {}, createdAt: new Date() });
+        wireMocks(db);
+        const { getBeansPReasonBreakdown } = require('../giftRedemptionController');
+        expect(await getBeansPReasonBreakdown('u1', null)).toEqual({ fromLinked: 0, fromBonus: 300 });
+    });
+
+    test('مزيج الاثنين معاً: كلا المجموعين منفصلان بدقة', async () => {
+        const db = makeDb();
+        db.ledger.push({ user: 'u1', wallet: 'beans_p', delta: 500, meta: { linked: true }, createdAt: new Date() });
+        db.ledger.push({ user: 'u1', wallet: 'beans_p', delta: 200, meta: {}, createdAt: new Date() });
+        wireMocks(db);
+        const { getBeansPReasonBreakdown } = require('../giftRedemptionController');
+        expect(await getBeansPReasonBreakdown('u1', null)).toEqual({ fromLinked: 500, fromBonus: 200 });
     });
 });
 
