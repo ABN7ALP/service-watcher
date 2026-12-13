@@ -215,10 +215,13 @@
 
     // 🛡️ مراجعة PR #193 (الجولة الأخيرة — بند 2): مُنشئ DOM واحد فقط (لا innerHTML/قوالب سلاسل
     // منفصلة) تشترك فيه الأسطر الثلاثة كلها — ترتيب العقد الحقيقي بالـDOM هو بالضبط: [أيقونة]
-    // bdi(الاسم) " ربح " bdi(dir=ltr، ×المضاعف) " من " bdi(اسم الهدية) " (" bdi(dir=ltr، المبلغ)
-    // " كوينز)" — بناء عقدة فعلية (لا سلسلة HTML) يضمن ترتيب الإدراج المنطقي بلا أي لبس إنشائه
-    // عبر دمج سلسلة نصية. إصلاح تشكيل الخط (font-family: Arial بالـCSS لنفس عناصر bdi) يبقى
-    // قائماً أيضاً كطبقة حماية إضافية مستقلة — لا علاقة له بترتيب العقد هنا
+    // bdi(الاسم) " ربح " bdi(×المضاعف) " من " bdi(اسم الهدية) " " بدي(المبلغ بقوسيه كوحدة واحدة
+    // معزولة). bdi+dir=ltr وحدها غير كافية بصرياً هنا (طلب صريح للمالك) — كل رقم/مضاعف لاتيني
+    // يحمل .lucky-ltr-run (direction:ltr + unicode-bidi:isolate + display:inline-block صراحةً
+    // بالـCSS، لا الاعتماد على سلوك bdi الضمني وحده) كي يُعامَله المتصفح كصندوق ذرّي مستقل عن
+    // سياق RTL المحيط بصرياً لا منطقياً فقط. القوس المفتوح لا يسبقه أي فراغ قبل الرقم مباشرةً،
+    // و"(" + الرقم + " كوينز)" كلها داخل عزل واحد (.lucky-paren-unit) كي لا يُعامَل القوس
+    // كنطاق bidi منفصل عن محتواه فيظهر فراغ/انعكاس بصري زائف بينهما
     function buildLuckyResultLineFragment({ senderUsername, multiplier, giftName, winAmount }, icon) {
         const name = String(senderUsername || '');
         const safeName = name.length > 16 ? name.slice(0, 16) + '…' : name;
@@ -226,19 +229,28 @@
         const text = (s) => frag.appendChild(document.createTextNode(s));
         const bdi = (s, ltr) => {
             const el = document.createElement('bdi');
-            if (ltr) el.dir = 'ltr';
+            if (ltr) { el.dir = 'ltr'; el.classList.add('lucky-ltr-run'); }
             el.textContent = s;
             frag.appendChild(el);
+            return el;
         };
         text(`${icon} `);
         bdi(safeName, false);
         text(' ربح ');
-        bdi(`×${multiplier}`, true);
+        bdi(`×${multiplier}`, true).classList.add('lucky-gift-mult');
         text(' من ');
         bdi(String(giftName || ''), false);
-        text(' (');
-        bdi((winAmount || 0).toLocaleString('en-US'), true);
-        text(' كوينز)');
+        text(' ');
+        const parenUnit = document.createElement('bdi');
+        parenUnit.className = 'lucky-paren-unit';
+        parenUnit.appendChild(document.createTextNode('('));
+        const amt = document.createElement('bdi');
+        amt.dir = 'ltr';
+        amt.className = 'lucky-ltr-run';
+        amt.textContent = (winAmount || 0).toLocaleString('en-US');
+        parenUnit.appendChild(amt);
+        parenUnit.appendChild(document.createTextNode(' كوينز)'));
+        frag.appendChild(parenUnit);
         return frag;
     }
 

@@ -8270,6 +8270,13 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 .lucky-gift-top-room-banner bdi, .lucky-gift-chat-line bdi, .lucky-gift-global-marquee bdi {
     font-family: Arial, Helvetica, sans-serif; direction: ltr;
 }
+/* 🛡️ مراجعة PR #193 (الجولة السادسة — بند 1+2): طلب صريح للمالك — bdi/dir="ltr" وحدها لا تكفي
+   بصرياً، فكل رقم/مضاعف لاتيني (×N والمبلغ) يُعامَل صندوقاً ذرّياً منفصلاً تماماً (inline-block)
+   بعزل bidi صريح بالـCSS نفسها (لا الاعتماد على سلوك bdi الضمني بالمتصفح وحده). ".lucky-paren-unit"
+   يضم "(" + الرقم + " كوينز)" كوحدة واحدة متجاورة فعلياً بالـDOM (راجع buildLuckyResultLineFragment)
+   كي لا يُعامَل القوس كنطاق bidi مستقل عن محتواه فيظهر تباعد/انعكاس بصري زائف حوله */
+.lucky-ltr-run { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+.lucky-paren-unit { unicode-bidi: isolate; display: inline-block; }
 
 .lucky-gift-rules-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 340; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .lucky-gift-rules-card { position: relative; background: #1c1233; border: 1px solid #33264f; border-radius: 16px; padding: 16px; max-width: 360px; width: 100%; color: #f4eeff; max-height: 80vh; overflow-y: auto; }
