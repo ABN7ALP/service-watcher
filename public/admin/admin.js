@@ -390,7 +390,7 @@ class AdminDashboard {
     async showUserDetails(userId) {
         try {
             const data = await this.api('GET', `/users/${userId}`);
-            const { user, transactions, hasWithdrawalPin } = data;
+            const { user, transactions, hasWithdrawalPin, beansBreakdown } = data;
 
             const modal = this.openModal(`
                 <div class="modal-overlay active">
@@ -418,6 +418,14 @@ class AdminDashboard {
                                 <div class="stat-card warning" style="padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">${(user.coins || 0).toLocaleString()}</h3><p>الكوينز</p></div></div>
                                 <div class="stat-card primary" style="padding:15px;"><div class="stat-info"><h3 style="font-size:1.3rem;">${user.level}</h3><p>المستوى</p></div></div>
                             </div>
+
+                            ${beansBreakdown ? `
+                            <h6><i class="fas fa-gem"></i> تفصيل الألماس (لماذا غير مؤهَّل للسحب؟)</h6>
+                            <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px;">
+                                <div class="stat-card success" style="padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.eligible || 0).toLocaleString()}</h3><p>مؤهَّل الآن للدولار</p></div></div>
+                                <div class="stat-card warning" style="padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.pending || 0).toLocaleString()}</h3><p>قيد فترة الأمان (${beansBreakdown.beanHoldHours}س)${beansBreakdown.nextEligibleAt ? ' — ' + formatDate(beansBreakdown.nextEligibleAt) : ''}</p></div></div>
+                                <div class="stat-card primary" style="padding:12px;"><div class="stat-info"><h3 style="font-size:1.1rem;">${(beansBreakdown.beansP || 0).toLocaleString()}</h3><p>ترويجي (لا يُسحَب أبداً)</p></div></div>
+                            </div>` : ''}
 
                             <h6><i class="fas fa-history"></i> آخر المعاملات</h6>
                             <div class="table-responsive" style="max-height:220px;overflow-y:auto;">
