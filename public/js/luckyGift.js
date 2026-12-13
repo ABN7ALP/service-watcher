@@ -117,7 +117,16 @@
     // بالهيدر — تعمل حتى لو كان الشيت مغلقاً تماماً كما طُلب بمراجعة PR). fixed على مستوى
     // المستند كله (لا داخل container المُقيَّد) كي تعبر فوق أي عنصر آخر بالصفحة بحرية
     function getFxFlyTarget() {
-        const target = document.getElementById('gsheet-send') || document.getElementById('coins');
+        // 🐛 إصلاح (مراجعة PR #193 — بند A): بعد إغلاق الشيت (بند A يُغلقه دوماً الآن قبل تشغيل
+        // المؤثرات)، لا #gsheet-send ولا #coins (هيدر التطبيق الرئيسي، مخفي داخل الغرفة) مرئيان
+        // إطلاقاً — زر هدايا الغرفة نفسه #room-gift-icon-btn هو الهدف المرئي الصحيح بالشريط
+        // السفلي حينها؛ getBoundingClientRect يُرجع صفراً لأي عنصر مخفي فنتجاوزه تلقائياً بالترتيب
+        const candidates = [
+            document.getElementById('gsheet-send'),
+            document.getElementById('room-gift-icon-btn'),
+            document.getElementById('coins')
+        ];
+        const target = candidates.find(el => el && (el.getBoundingClientRect().width > 0 || el.getBoundingClientRect().height > 0));
         if (!target) return null;
         const r = target.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) return null;

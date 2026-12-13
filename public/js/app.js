@@ -16878,24 +16878,25 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
     if (!modal) {
         const shellHTML = `
         <div id="room-gift-modal" class="fixed inset-0 bg-black/60 flex items-end md:items-center justify-center z-[320] p-0 md:p-2">
-            <div class="gsheet flex flex-col animate-[slideUp_0.25s_ease-out]">
-                <div class="gsheet-grab"></div>
-                <div class="gsheet-to">
-                    <span class="gsheet-to-label">إلى</span>
-                    <div class="gsheet-recips" id="gsheet-recips"></div>
-                    <button type="button" class="gsheet-allbtn" id="gsheet-allbtn">الكل</button>
-                </div>
-                <div class="gsheet-wealth" id="gsheet-wealth">
-                    <div class="gsheet-wtop">
-                        <span>مستوى الثروة <span class="gsheet-lv" id="gsheet-lv">Lv.1</span></span>
-                        <span class="gsheet-wgain" id="gsheet-wgain">+0 XP</span>
-                    </div>
-                    <div class="gsheet-track"><div class="gsheet-fill" id="gsheet-fill"></div><div class="gsheet-prev" id="gsheet-prev"></div></div>
-                    <div class="gsheet-wfoot"><span id="gsheet-wnow"></span><span id="gsheet-wto"></span></div>
-                </div>
-                <div class="gsheet-tabs" id="gsheet-tabs" role="tablist"></div>
+            <div class="gsheet-shell flex flex-col w-full">
                 <div id="gsheet-lucky-banner"></div>
-                <div class="gsheet-pages" id="gsheet-pages">
+                <div class="gsheet flex flex-col animate-[slideUp_0.25s_ease-out]">
+                    <div class="gsheet-grab"></div>
+                    <div class="gsheet-to">
+                        <span class="gsheet-to-label">إلى</span>
+                        <div class="gsheet-recips" id="gsheet-recips"></div>
+                        <button type="button" class="gsheet-allbtn" id="gsheet-allbtn">الكل</button>
+                    </div>
+                    <div class="gsheet-wealth" id="gsheet-wealth">
+                        <div class="gsheet-wtop">
+                            <span>مستوى الثروة <span class="gsheet-lv" id="gsheet-lv">Lv.1</span></span>
+                            <span class="gsheet-wgain" id="gsheet-wgain">+0 XP</span>
+                        </div>
+                        <div class="gsheet-track"><div class="gsheet-fill" id="gsheet-fill"></div><div class="gsheet-prev" id="gsheet-prev"></div></div>
+                        <div class="gsheet-wfoot"><span id="gsheet-wnow"></span><span id="gsheet-wto"></span></div>
+                    </div>
+                    <div class="gsheet-tabs" id="gsheet-tabs" role="tablist"></div>
+                    <div class="gsheet-pages" id="gsheet-pages">
                     <div class="gsheet-pg">
                         ${Array.from({ length: 8 }).map(() => `
                             <span class="gsheet-cell" style="pointer-events:none">
@@ -16910,6 +16911,7 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                     <div class="gsheet-bal"><span id="gsheet-bal-coin"></span><span id="gsheet-bal">0</span><button type="button" class="gsheet-recharge-fab" id="gsheet-recharge-btn" title="شحن" aria-label="شحن"><i class="fas fa-plus"></i></button></div>
                     <div class="gsheet-qty"><button type="button" class="gsheet-qbtn" id="gsheet-qbtn">×1 ▾</button><div class="gsheet-qmenu" id="gsheet-qmenu" hidden></div></div>
                     <button type="button" class="gsheet-send" id="gsheet-send">إرسال</button>
+                </div>
                 </div>
             </div>
         </div>
@@ -17083,8 +17085,8 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             });
         }
 
-        // 🛡️ مراجعة PR #193 (بند 1): البانر "🍀 هدية حظ — اربح حتى ×N" + رابط "القواعد" يظهر
-        // فوق شبكة الهدايا فقط وقت تبويب الحظ، بنفس هيكل luckyGift.js المُعاد استخدامه كلياً
+        // 🛡️ مراجعة PR #193 (بند C): البانر امتداد مُلحَق بأعلى حافة الشيت نفسه (لا صندوق منفصل) —
+        // ينزلق للأسفل فوق الشيت عند اختيار هدية حظ، ويُطوى عند اختيار أي هدية أخرى
         function renderLuckyBanner() {
             const box = document.getElementById('gsheet-lucky-banner');
             if (!box) return;
@@ -17092,8 +17094,9 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                 const maxMultiplier = sel.lucky.tier === 'premium' ? 1000 : (sel.lucky.tier === 'medium' ? 500 : 100);
                 box.innerHTML = LuckyGiftUI.bannerHTML(sel.lucky.tier, maxMultiplier);
                 LuckyGiftUI.wireBannerControls(box);
+                requestAnimationFrame(() => box.classList.add('show'));
             } else {
-                box.innerHTML = '';
+                box.classList.remove('show');
             }
         }
 
@@ -17292,13 +17295,10 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             }
         });
 
-        // 🛡️ مراجعة PR #193 (بند 1): هدية الحظ تستخدم نفس زر "إرسال"/صف المستلمين أعلاه، لكن كل
-        // ضغطة سحبة مستقلة فعلياً بالخادم (RNG مرة واحدة لكل طلب) — لا تصلح لمحرّك الكومبو
-        // المُجمِّع (مصمَّم لتراكم عدّة نسخ من نفس الهدية الحتمية بنفس المضاعف). الشيت يبقى
-        // مفتوحاً بعد كل سحبة (لا hideRoomGiftModal) كي يبقى البانر/زر القواعد ظاهرَين للمستخدم
-        let luckySending = false;
-        async function handleLuckySend() {
-            if (luckySending) return;
+        // 🛡️ مراجعة PR #193 (الجولة 5 — بند A): هدية الحظ تغلق الشيت وتنتقل لنفس زر الكومبو
+        // العائم كبقية الهدايا تماماً (طلب صريح للمالك) — راجع startLuckyComboSession أسفل
+        // الملف؛ كل ضغطة/تكرار هناك سحبة مستقلة فعلياً بالخادم (RNG لكل طلب)، لا تجميع
+        function handleLuckySend() {
             const recipients = getRecipients();
             if (recipients.length === 0) {
                 showNotification('اختر مستلماً واحداً على الأقل', 'warning', 'fa-user');
@@ -17311,36 +17311,11 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                 openGiftLowBalanceSheet(price - (localUser.coins || 0));
                 return;
             }
-            luckySending = true;
-            const sendBtn = document.getElementById('gsheet-send');
-            if (sendBtn) sendBtn.disabled = true;
-            try {
-                const response = await fetch('/api/gifts/lucky/send', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                    body: JSON.stringify({ receiverId, giftId: sel.id, roomId: roomId === 'main' ? undefined : roomId })
-                });
-                const result = await response.json();
-                if (!response.ok || result.status !== 'success') {
-                    if (result.message) showNotification(result.message, 'error');
-                    return;
-                }
-                // 🛡️ مراجعة PR #193 (بند 3): الرصيد يُحدَّث محلياً فوراً من رد الطلب نفسه قبل أي
-                // مؤثر بصري — لا انتظار socket balanceUpdate الذي قد يصل بعد عرض المؤثر فيظهر
-                // الرصيد القديم باللقطة
-                const freshUser = JSON.parse(localStorage.getItem('user')) || {};
-                freshUser.coins = (freshUser.coins || 0) - price + (result.data.winAmount || 0);
-                localStorage.setItem('user', JSON.stringify(freshUser));
-                setHeaderCoinsSilent(freshUser.coins);
-                renderWealth();
-                // ✅ طبقة المؤثرات المشتركة لكل الغرفة (#gift-fx-ui) — ملء الشاشة، لا صندوق صغير
-                LuckyGiftUI.showResultEffect(getGiftStageOverlay(), result.data);
-            } catch (e) {
-                showNotification('خطأ بالاتصال', 'error');
-            } finally {
-                luckySending = false;
-                if (sendBtn) sendBtn.disabled = false;
-            }
+            hideRoomGiftModal();
+            startLuckyComboSession({
+                gift: sel, unitPrice: price, receiverId,
+                roomId, rules
+            });
         }
 
         // ✅ طلب صريح (المرحلة 3): بعد أول إرسال، الشيت يُغلَق وتبدأ جلسة كومبو حيّة (زر عائم
@@ -18471,6 +18446,146 @@ function startGiftComboSession(ctx) {
 
     const session = { endSession, forceEnd };
     activeGiftComboSession = session;
+    return session;
+}
+
+// 🛡️ مراجعة PR #193 (الجولة 5 — بند A): هدية الحظ تغلق الشيت وتنتقل لنفس زر الكومبو العائم
+// البصري (.gfx-combo/.gfx-cbtn) كبقية الهدايا، لكن بمحرّك إرسال مختلف جذرياً — كل ضغطة/تكرار
+// سحبة RNG مستقلة فعلياً بالخادم، فلا تصلح لـcreateComboSender (مصمَّم لتجميع/دفعات نفس
+// المضاعف الحتمي). لا محرّك جسيمات نار هنا (غير مطلوب، ولتفادي أي تراكب شبكي بين سحبات
+// متتالية — كل سحبة تنتظر ردّها قبل التالية). مؤثر الفوز يُعرَض فوق طبقة الغرفة المشتركة
+// (#gift-fx-ui عبر getGiftStageOverlay) لا داخل الشيت، المُغلَق أصلاً قبل بدء الجلسة
+function startLuckyComboSession(ctx) {
+    activeGiftComboSession?.forceEnd();
+    const { gift, unitPrice, receiverId, roomId, rules } = ctx;
+    const comboWindowMs = (rules && rules.comboWindowMs) || 3000;
+
+    let ended = false, sending = false, holding = false, holdTimer = null;
+    let count = 0;
+    let comboTimer = performance.now();
+    let insufficientPause = false;
+
+    const layer = document.createElement('div');
+    layer.className = 'gfx-layer';
+    layer.id = 'gfx-layer';
+    layer.innerHTML = `
+        <div class="gfx-combo" id="gfx-combo">
+            <svg class="gfx-ring" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="46" stroke="#ffffff22"></circle>
+                <circle id="gfx-ring-fg" cx="50" cy="50" r="46" stroke="#fde68a" stroke-dasharray="289" stroke-dashoffset="0" transform="rotate(-90 50 50)"></circle>
+            </svg>
+            <button class="gfx-cbtn" id="gfx-cbtn" type="button" aria-label="إرسال متتالي">
+                <span class="gfx-cg" id="gfx-cg">${giftEmojiOrImgHTML(gift, 22)}</span>
+                <span class="gfx-cn" id="gfx-cn">×0</span>
+                <span class="gfx-cl">اضغط مطولاً</span>
+            </button>
+        </div>
+    `;
+    document.body.appendChild(layer);
+    wireGiftImgFallbacks(layer);
+    const cbtn = layer.querySelector('#gfx-cbtn');
+    const cnEl = layer.querySelector('#gfx-cn');
+    const ringFg = layer.querySelector('#gfx-ring-fg');
+    const RING_C = 2 * Math.PI * 46;
+
+    async function sendOne() {
+        if (ended || sending || insufficientPause) return;
+        const localUser = JSON.parse(localStorage.getItem('user')) || {};
+        if (unitPrice > (localUser.coins || 0)) {
+            stopHold();
+            insufficientPause = true;
+            openGiftLowBalanceSheet(Math.max(0, unitPrice - (localUser.coins || 0)), () => {
+                insufficientPause = false;
+                comboTimer = performance.now();
+            });
+            return;
+        }
+        sending = true;
+        try {
+            const response = await fetch('/api/gifts/lucky/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ receiverId, giftId: gift.id, roomId: roomId === 'main' ? undefined : roomId })
+            });
+            const result = await response.json();
+            if (!response.ok || result.status !== 'success') {
+                if (result.code !== 'RATE_LIMITED' && result.message) showNotification(result.message, 'error');
+                return;
+            }
+            // ✅ مراجعة PR #193 (بند 3): الرصيد يُحدَّث محلياً فوراً من رد الطلب نفسه، قبل أي مؤثر
+            const freshUser = JSON.parse(localStorage.getItem('user')) || {};
+            freshUser.coins = (freshUser.coins || 0) - unitPrice + (result.data.winAmount || 0);
+            localStorage.setItem('user', JSON.stringify(freshUser));
+            setHeaderCoinsSilent(freshUser.coins);
+            count += 1;
+            if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
+            comboTimer = performance.now();
+            LuckyGiftUI.showResultEffect(getGiftStageOverlay(), result.data);
+        } catch (e) {
+            showNotification('خطأ بالاتصال', 'error');
+        } finally {
+            sending = false;
+        }
+    }
+
+    function startHold() {
+        if (holding) return;
+        holding = true;
+        const loop = () => { if (!holding) return; sendOne(); holdTimer = setTimeout(loop, 450); };
+        holdTimer = setTimeout(loop, 450);
+    }
+    function stopHold() { holding = false; clearTimeout(holdTimer); holdTimer = null; cbtn.classList.remove('gfx-press'); releaseCleanup?.(); }
+
+    let activePointerId = null;
+    let releaseCleanup = null;
+    cbtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        cbtn.classList.add('gfx-press');
+        activePointerId = e.pointerId;
+        try { cbtn.setPointerCapture(e.pointerId); } catch (_) { /* متصفحات قديمة */ }
+        sendOne();
+        startHold();
+        releaseCleanup?.();
+        const onDocRelease = (ev) => { if (ev.pointerId !== activePointerId) return; stopHold(); };
+        document.addEventListener('pointerup', onDocRelease, true);
+        document.addEventListener('pointercancel', onDocRelease, true);
+        releaseCleanup = () => {
+            document.removeEventListener('pointerup', onDocRelease, true);
+            document.removeEventListener('pointercancel', onDocRelease, true);
+            releaseCleanup = null;
+        };
+    });
+    cbtn.addEventListener('pointerup', stopHold);
+    cbtn.addEventListener('pointercancel', stopHold);
+
+    let rafId = null;
+    function frame(now) {
+        rafId = requestAnimationFrame(frame);
+        if (insufficientPause) return;
+        const left = Math.max(0, 1 - (now - comboTimer) / comboWindowMs);
+        ringFg.style.strokeDashoffset = RING_C * (1 - left);
+        if (left <= 0 && !holding && !sending) endSession();
+    }
+    rafId = requestAnimationFrame(frame);
+
+    function endSession() {
+        if (ended) return;
+        ended = true;
+        cancelAnimationFrame(rafId);
+        layer.remove();
+        if (activeGiftComboSession === session) activeGiftComboSession = null;
+    }
+    function forceEnd() {
+        if (ended) return;
+        stopHold();
+        ended = true;
+        cancelAnimationFrame(rafId);
+        layer.remove();
+    }
+
+    const session = { endSession, forceEnd };
+    activeGiftComboSession = session;
+    sendOne(); // ✅ أول ضغطة فورية (نفس سلوك جلسة الكومبو العادية)
     return session;
 }
 

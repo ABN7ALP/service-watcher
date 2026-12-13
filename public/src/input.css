@@ -8158,16 +8158,20 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 
 
 
-/* ✅ feat/lucky-gifts (مراجعة PR #193 — بند 1+2): بانر القواعد + تدرّج مؤثرات الربح — عناصر DOM
-   حقيقية يُنشئها public/js/luckyGift.js. البانر يُحقَن الآن داخل شيت الهدايا العادي (#gsheet-lucky-banner
-   بتبويب "🍀 حظ" فقط — لا شيت مستقل بعد الآن)، والمؤثرات تُحقَن داخل #gift-fx-ui ملء الشاشة
-   (راجع getGiftStageOverlay بـapp.js) لا صندوق صغير. Dark-only كبقية الواجهة، نفس توكنز
-   الذهبي/البنفسجي المستخدَمة أصلاً بمؤثرات الكومبو/الهدايا الحالية */
-#gsheet-lucky-banner:empty { display: none; }
-.lucky-gift-banner {
-    display: flex; align-items: center; gap: 8px; background: linear-gradient(90deg, rgba(251,191,36,.18), rgba(168,85,247,.18));
-    border: 1px solid rgba(252,211,77,.4); border-radius: 999px; padding: 6px 10px; margin: 0 12px 8px;
+/* ✅ feat/lucky-gifts (مراجعة PR #193 — بند C): البانر امتداد مُلحَق فعلياً بأعلى حافة الشيت —
+   نفس خلفية/حد .gsheet تماماً، زوايا علوية مستديرة فقط وحافة سفلى مستقيمة متّصلة بالشيت (لا
+   كبسولة مستديرة منفصلة كما كان)، ينزلق للأسفل (max-height) فقط وقت اختيار هدية حظ عبر .show
+   ويُطوى تلقائياً عند اختيار أي هدية أخرى. .gsheet-shell عمود يضم البانر فوق .gsheet مباشرة */
+.gsheet-shell { width: 100%; }
+#gsheet-lucky-banner {
+    max-height: 0; opacity: 0; overflow: hidden; width: 100%;
+    background: linear-gradient(180deg, #1d1629, #15101f 30%);
+    border: 1px solid rgba(252,211,77,.35); border-bottom: 0;
+    border-radius: 16px 16px 0 0;
+    transition: max-height .25s ease, opacity .2s ease;
 }
+#gsheet-lucky-banner.show { max-height: 56px; opacity: 1; }
+.lucky-gift-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .lucky-gift-banner-text { flex: 1; font-size: 12px; font-weight: 800; color: #fde68a; }
 .lucky-gift-rules-link {
     background: none; border: 1px solid rgba(252,211,77,.5); color: #fde68a; border-radius: 999px;
@@ -8187,7 +8191,14 @@ body.gfx-weak-device.in-voice-room .pk__computing {
    تماماً) كي يطير النص نحو زر الهدايا فعلياً، لا نص عائم ثابت فوق مقعد المضيف دوماً */
 .lucky-fx-float {
     position: fixed; transform: translate(-50%, -50%); font-weight: 900; font-size: 18px;
-    color: #fde68a; text-shadow: 0 2px 6px #000; animation: luckyFloatToTarget 1.3s ease-in forwards;
+    color: #fde68a; text-shadow: 0 2px 6px #000; animation: luckyFloatToTarget 1.3s ease-in forwards; z-index: 1;
+}
+/* ✅ مراجعة PR #193 (بند F): طبقة خلفية خاصة ناعمة شعاعية مظلمة خلف الرقم فقط (لا ملء الشاشة
+   كالجاكبوت) كي لا يتداخل مع نصوص/عناصر الغرفة خلفه — مقصورة على حالة الربح الفعلي ×1-×5، لا
+   رسالة "حظ أوفر" الصفرية ولا fallback (أصغر وثابتة، لا تحتاج هذا التعزيز) */
+.lucky-fx-float:not(.lucky-fx-zero):not(.lucky-fx-float-fallback)::before {
+    content: ''; position: absolute; inset: -20px -32px; z-index: -1; border-radius: 999px;
+    background: radial-gradient(circle, rgba(5,2,12,.75) 0%, rgba(5,2,12,.35) 55%, transparent 75%);
 }
 .lucky-fx-float.lucky-fx-zero { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); font-size: 12px; color: #c4b5fd; animation: luckyFloatUp 1.3s ease-out forwards; }
 /* الهدف (زر الإرسال/أيقونة الرصيد) غير موجود بالصفحة الحالية — رجوع آمن لنفس سلوك التعويم القديم */
@@ -8196,7 +8207,12 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 @keyframes luckyFloatToTarget { 0% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 70% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(.4); opacity: 0; } }
 
 .lucky-fx-mid {
-    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; animation: luckyPop 2s ease-out forwards;
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; animation: luckyPop 2s ease-out forwards; z-index: 1;
+}
+/* ✅ مراجعة PR #193 (بند F): نفس خلفية ×1-×5 الناعمة أعلاه، مقيَّدة بحجم الرقم (×10) نفسه */
+.lucky-fx-mid::before {
+    content: ''; position: absolute; inset: -20px -30px; z-index: -1; border-radius: 24px;
+    background: radial-gradient(circle, rgba(5,2,12,.78) 0%, rgba(5,2,12,.4) 55%, transparent 78%);
 }
 .lucky-fx-mid b { display: block; font-size: 48px; font-weight: 900; color: #fde68a; text-shadow: 0 3px 0 #92400e; font-style: italic; }
 .lucky-fx-mid span { display: inline-block; margin-top: 4px; background: rgba(0,0,0,.55); border: 1px solid #fde68a; border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 800; color: #fff; }

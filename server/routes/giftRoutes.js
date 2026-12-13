@@ -11,11 +11,19 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
-// 🛡️ مراجعة PR #193 (بند 1): مسار اختباري بحت لإجبار نتيجة سحب هدية الحظ بلقطات الشاشة —
-// لا يُضاف للتوجيه إطلاقاً إلا إن كان NODE_ENV==='test' (غير موجود كمسار بالإنتاج أبداً)، ولا
-// يغيّر جدول الاحتمالات الحقيقي المعروض بشيت القواعد، فقط نتيجة drawMultiplier التالية
+// 🛡️ مراجعة PR #193 (بند 1 + مراجعة بند D): مسار اختباري بحت لإجبار نتيجة سحب هدية الحظ
+// بلقطات الشاشة — لا يُضاف للتوجيه إطلاقاً إلا إن كان NODE_ENV==='test' (غير موجود كمسار
+// بالإنتاج أبداً)، ولا يغيّر جدول الاحتمالات الحقيقي المعروض بشيت القواعد، فقط نتيجة
+// drawMultiplier التالية. حتى ضمن NODE_ENV==='test'، يُرفَض أي طلب لا يحمل رمز الحارس
+// الصحيح برأس x-test-harness-token — رمز يولَّده Jest/سكربت التحقّق فقط عبر متغيّر البيئة
+// TEST_HARNESS_TOKEN (لو غير مضبوط، يُولَّد عشوائياً ولا يعرفه أحد، فيصبح المسار عديم الفائدة
+// تماماً لأي طرف لا يملك هذا السر)
 if (process.env.NODE_ENV === 'test') {
+    const harnessToken = process.env.TEST_HARNESS_TOKEN || require('crypto').randomBytes(32).toString('hex');
     router.post('/lucky/__force-draw-for-tests', (req, res) => {
+        if (req.get('x-test-harness-token') !== harnessToken) {
+            return res.status(404).end();
+        }
         luckyGiftEngine.__setForcedMultiplierForTests(req.body.multiplier ?? null);
         res.json({ status: 'success' });
     });
