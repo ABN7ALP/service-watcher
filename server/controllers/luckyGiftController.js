@@ -79,7 +79,7 @@ exports.sendLuckyGift = async (req, res) => {
             return res.status(404).json({ status: 'fail', message: 'الهدية غير متوفرة حالياً' });
         }
 
-        // 🛡️ هدايا الحظ قمار حقيقي بصرف النظر عن صغر المبلغ — بند صريح بالمواصفة: 18+ فقط
+        // 🛡️ هدايا الحظ تخضع لحد عمري بصرف النظر عن صغر المبلغ — بند صريح بالمواصفة: 18+ فقط
         const senderAge = computeAge(sender.birthDate);
         if (senderAge === null || senderAge < 18) {
             return res.status(403).json({ status: 'fail', message: 'هدايا الحظ متاحة لمن أتم 18 عاماً فقط' });

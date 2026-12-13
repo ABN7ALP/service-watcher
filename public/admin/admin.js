@@ -1163,7 +1163,7 @@ class AdminDashboard {
                         <div class="form-group"><label>ترتيب العرض</label><input type="number" class="form-control" id="giftSortOrder" value="${gift?.sortOrder || 0}"></div>
                         <div class="form-group"><label><input type="checkbox" id="giftIsActive" ${gift?.isActive !== false ? 'checked' : ''}> نشطة (تظهر بالمتجر)</label></div>
                         <div class="form-group"><label><input type="checkbox" id="giftIsFanClubExclusive" ${gift?.isFanClubExclusive ? 'checked' : ''}> حصرية نادي المعجبين (تظهر فقط بتبويب "النادي" داخل غرفة المضيف)</label></div>
-                        <div class="form-group"><label>هدية حظ (قمار — راجع صفحة "هدايا الحظ" للاحتمالات)</label>
+                        <div class="form-group"><label>هدية حظ (راجع صفحة هدايا الحظ للنسب)</label>
                             <select class="form-control" id="giftLuckyTier">
                                 <option value="" ${!gift?.lucky?.tier ? 'selected' : ''}>لا</option>
                                 <option value="normal" ${gift?.lucky?.tier === 'normal' ? 'selected' : ''}>عادية</option>

@@ -9208,11 +9208,11 @@ async function reloadEntranceShopSection() {
                     const isActive = shopData.activeItemId === it._id;
                     const isOwned = !!it.owned;
                     return `
-                    <div class="rounded-xl p-2.5 text-center border ${isActive ? 'border-yellow-400' : 'border-gray-700'}">
-                        <p class="text-[11px] font-bold mb-1.5 truncate">${escapeHtml(it.name)}</p>
-                        <div class="room-entrance-toast-wrap" style="position:relative;display:flex;justify-content:center;margin-bottom:8px;" data-entrance-preview-id="${it._id}"></div>
+                    <div class="rounded-xl p-2.5 text-center border bg-gray-900/40 ${isActive ? 'border-yellow-400' : 'border-gray-700'}">
+                        <p class="text-[11px] font-bold mb-1.5 truncate text-white">${escapeHtml(it.name)}</p>
+                        <div class="room-entrance-toast-wrap" style="position:relative;display:flex;justify-content:center;margin-bottom:8px;overflow:hidden;" data-entrance-preview-id="${it._id}"></div>
                         <div class="flex gap-1.5 mb-1.5">
-                            ${it.durations.map(d => `<button type="button" class="entrance-shop-duration-pill flex-1 text-[10px] py-1 rounded-full bg-black/30" data-days="${d.days}" data-item-id="${it._id}">${d.days === 7 ? '7 أيام' : d.days + ' يوماً'}<br>${coinIconHTML(10)} ${fmtNum(d.price)}</button>`).join('')}
+                            ${it.durations.map(d => `<button type="button" class="entrance-shop-duration-pill flex-1 text-[10px] py-1 rounded-full bg-black/30 text-white" data-days="${d.days}" data-item-id="${it._id}">${d.days === 7 ? '7 أيام' : d.days + ' يوماً'}<br>${coinIconHTML(10)} ${fmtNum(d.price)}</button>`).join('')}
                         </div>
                         ${isOwned ? `
                             <button class="equip-entrance-btn w-full text-[10px] py-1.5 rounded-full ${isActive ? 'bg-gray-600 text-gray-300' : 'bg-pink-600 hover:bg-pink-700 text-white'}"
@@ -9240,10 +9240,17 @@ async function reloadEntranceShopSection() {
                         subtitleHtml: 'دخل الغرفة'
                     })}
                 </div>
-                ${entranceParticlesLayerHTML(style)}
             `;
+            // 🐛 مراجعة المالك: .room-entrance-toast مصمَّمة للإشعار العابر بالغرفة (ينزلق ويتلاشى
+            // خلال 3.2 ثوانٍ عبر roomEntranceToastSlide) — بمعاينة المتجر الثابتة تبقى البطاقة
+            // معروضة طويلاً، فتنتهي بالتلاشي الكامل (opacity:0)؛ تُعطَّل الحركة هنا كي تبقى ظاهرة
+            // دوماً. لا طبقة جزيئات بالمعاينة الثابتة أصلاً — الشرر يمر فوق نص "دخل الغرفة" نفسه
+            // لو أُضيف، وهو زخرفة اللحظة العابرة بالغرفة الحقيقية لا بطاقة ثابتة تُقرَأ باستمرار
+            const toastEl = previewEl.querySelector('.room-entrance-toast');
+            toastEl.style.animation = 'none';
+            toastEl.style.opacity = '1';
+            toastEl.style.transform = 'none';
             if (it.frame?.url) {
-                const toastEl = previewEl.querySelector('.room-entrance-toast');
                 const usedRing = applyEntranceFrameStyle(toastEl, previewEl.querySelector('.entrance-banner-av'), previewEl.querySelector('.entrance-banner-body'), it.frame);
                 if (!usedRing) {
                     applyBubbleFrameStyle(toastEl, it);
@@ -9679,7 +9686,13 @@ function showDailyCheckinPopup(data) {
     document.getElementById('daily-checkin-modal')?.remove();
     const modal = document.createElement('div');
     modal.id = 'daily-checkin-modal';
-    modal.className = 'fixed inset-0 bg-black/60 z-[400] flex items-center justify-center p-4';
+    modal.className = 'fixed inset-0 z-[400] flex items-center justify-center p-4';
+    // 🐛 مراجعة المالك: بلا صندوق خلف الجائزة، الخلفية (شريط البحث/بطاقات الغرف) تبقى مقروءة
+    // خلف تعتيم Tailwind العادي أياً كان لون الصفحة نفسها — ستارة قاتمة صريحة بديلاً. معتمة بالكامل
+    // لا rgba(6,3,14,.86) التقريبية وحدها — عند 86% كان زر "إنشاء غرفة" العائم (أرجواني، أسفل
+    // الشاشة) يتسرّب بصرياً عبر الشفافية المتبقية بالضبط خلف تيزر اليوم 7 (تطابق إحداثيات حقيقي
+    // لا عيب برسم التيزر نفسه) — ستارة لا صندوق لا تحتاج أي شفافية أصلاً
+    modal.style.background = 'rgb(6,3,14)';
     const card = window.DailyCheckinPopupRender.buildCard(data);
     modal.appendChild(card);
     document.body.appendChild(modal);
@@ -25820,8 +25833,8 @@ document.getElementById('friends-card').addEventListener('click', () => {
     showFollowConnectionsSheet(myUserId, me.username || 'أنت', 'friends');
 });
     // 🗑️ أُزيلت لعبة "التحدي" (الرهان الفردي بالدولار + إنشاء/الانضمام/عدّاد التنازل/نتيجة
-    // اللعبة) بالكامل من هنا بطلب صريح — ثغرة أمنية حقيقية (نقر آلي يفوز بمال حقيقي) وتصنيف
-    // قماري محتمل. لا علاقة بمعارك PK بين الغرف (pk-battle-*) أو تحدي المقاعد، تلك بقيت كما هي
+    // اللعبة) بالكامل من هنا بطلب صريح — ثغرة أمنية حقيقية (نقر آلي يفوز بمال حقيقي) ومخاطرة
+    // تنظيمية محتملة. لا علاقة بمعارك PK بين الغرف (pk-battle-*) أو تحدي المقاعد، تلك بقيت كما هي
     // --- أضف هذه الدالة الجديدة ---
 function showReplyBar(message) {
     replyingToMessage = message;
