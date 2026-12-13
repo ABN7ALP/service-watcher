@@ -9,7 +9,7 @@
     <!-- ✅ Cropper.js — واجهة اقتصاص حقيقية للمستخدم عند رفع صورة شخصية/غلاف (بحث مكتبات: مُثبَّتة
          وبصيانة فعّالة، صفرية التبعيات، تدعم اللمس على الهاتف بشكل أصلي) بدل الاقتصاص التلقائي
          الثابت بالسيرفر فقط (gravity:face / fill) الذي لا يمنح المستخدم أي تحكّم بالموضع -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.css">
+    <link rel="stylesheet" href="/vendor/cropperjs@1.6.2/cropper.min.css">
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#7c3aed">
 </head>
@@ -149,20 +149,20 @@
         </div>
     </div>
     
-        <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+        <script src="/socket.io/socket.io.js"></script>
     <!-- ✅ مكتبة قصاصات ورقية خفيفة (~6kb) للاحتفالات البصرية (فوز التحدي/الترقية)؛ اختياريّة
          تماماً — الكود بـapp.js يتحقّق من وجود window.confetti قبل استخدامها فلا يتأثر شيء
          لو تعذّر تحميلها لأي سبب (لا اتصال، حاجب إعلانات...) -->
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer></script>
+    <script src="/vendor/canvas-confetti@1.9.3/confetti.browser.js" defer></script>
     <!-- ✅ مولّد رمز QR لمشاركة الملف الشخصي — خفيف (~5kb)، بلا اعتماديات؛ اختياري تماماً
          (الكود بـapp.js يتحقق من وجود window.QRCode قبل استخدامه) -->
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
     <!-- ✅ Chart.js — رسوم بيانية لتحليلات مركز المضيف (اتجاه الدعم أسبوعي/شهري/سنوي)؛
          اختياري تماماً (الكود بـapp.js يتحقق من وجود window.Chart قبل استخدامه) -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+    <script src="/vendor/chart.js@4.4.4/chart.umd.js" defer></script>
     <!-- ✅ Cropper.js — خفيف (~15kb)، بلا اعتماديات؛ اختياري تماماً (الكود بـapp.js يتحقق
          من وجود window.Cropper قبل استخدامه ويرفع الملف الأصلي دون اقتصاص لو تعذّر تحميلها) -->
-    <script src="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.js" defer></script>
+    <script src="/vendor/cropperjs@1.6.2/cropper.min.js" defer></script>
     <!-- 🛡️ room-ux-v2 (بند 5): بوابة فحص الميزات الحرجة — ملف خارجي عادي (لا inline، يحترم CSP
          الحالية script-src 'self' بلا أي تعديل عليها) يُحمَّل ويُنفَّذ أولاً؛ هو من يحمّل app.js
          ديناميكياً فقط عند اجتياز الفحص، بدل وسم <script src="/js/app.js"> ثابت هنا كما كان —
