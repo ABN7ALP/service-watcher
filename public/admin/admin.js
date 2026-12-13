@@ -242,6 +242,7 @@ class AdminDashboard {
             agents: () => this.loadAgents(),
             hostpool: () => this.loadHostPool(),
             gifts: () => this.loadGifts(),
+            luckygifts: () => this.loadLuckyGifts(),
             cosmetics: () => this.loadCosmetics(),
             checkin: () => this.loadCheckinConfig(),
             announcements: () => this.loadAnnouncementPopups(),
@@ -1119,6 +1120,7 @@ class AdminDashboard {
                         <div style="flex:1;">
                             <strong>${escapeHtml(g.name)}</strong><br>
                             <span class="text-muted small">${g.category} — ${g.discountedPrice || g.price} كوينز</span>
+                            ${g.lucky?.tier ? `<br><span class="status-badge status-pending"><i class="fas fa-dice"></i> هدية حظ (${{ normal: 'عادية', medium: 'متوسطة', premium: 'غالية' }[g.lucky.tier]})</span>` : ''}
                         </div>
                     </div>
                     <div style="display:flex;gap:6px;margin-top:12px;">
@@ -1161,6 +1163,14 @@ class AdminDashboard {
                         <div class="form-group"><label>ترتيب العرض</label><input type="number" class="form-control" id="giftSortOrder" value="${gift?.sortOrder || 0}"></div>
                         <div class="form-group"><label><input type="checkbox" id="giftIsActive" ${gift?.isActive !== false ? 'checked' : ''}> نشطة (تظهر بالمتجر)</label></div>
                         <div class="form-group"><label><input type="checkbox" id="giftIsFanClubExclusive" ${gift?.isFanClubExclusive ? 'checked' : ''}> حصرية نادي المعجبين (تظهر فقط بتبويب "النادي" داخل غرفة المضيف)</label></div>
+                        <div class="form-group"><label>هدية حظ (قمار — راجع صفحة "هدايا الحظ" للاحتمالات)</label>
+                            <select class="form-control" id="giftLuckyTier">
+                                <option value="" ${!gift?.lucky?.tier ? 'selected' : ''}>لا</option>
+                                <option value="normal" ${gift?.lucky?.tier === 'normal' ? 'selected' : ''}>عادية</option>
+                                <option value="medium" ${gift?.lucky?.tier === 'medium' ? 'selected' : ''}>متوسطة</option>
+                                <option value="premium" ${gift?.lucky?.tier === 'premium' ? 'selected' : ''}>غالية</option>
+                            </select>
+                        </div>
                         <div class="form-group"><label>تأثير المقعد (اختياري — تراكب على صورة المستلم ~10 ثوانٍ)</label>
                             <select class="form-control" id="giftSeatEffect">
                                 <option value="" ${!gift?.seatEffect ? 'selected' : ''}>بلا تأثير</option>
@@ -1207,6 +1217,7 @@ class AdminDashboard {
                     formData.append('isActive', modal.querySelector('#giftIsActive').checked ? 'true' : 'false');
                     formData.append('isFanClubExclusive', modal.querySelector('#giftIsFanClubExclusive').checked ? 'true' : 'false');
                     formData.append('seatEffect', modal.querySelector('#giftSeatEffect').value || '');
+                    formData.append('luckyTier', modal.querySelector('#giftLuckyTier').value || '');
                     formData.append('videoAlpha', modal.querySelector('#giftVideoAlpha').checked ? 'stacked' : 'luma');
                     formData.append('videoScale', String(parseInt(modal.querySelector('#giftVideoScale').value) || 150));
                     if (isEdit) await this.apiUpload('PUT', `/gifts/${gift._id}`, formData);
@@ -1221,6 +1232,7 @@ class AdminDashboard {
                         isActive: modal.querySelector('#giftIsActive').checked,
                         isFanClubExclusive: modal.querySelector('#giftIsFanClubExclusive').checked,
                         seatEffect: modal.querySelector('#giftSeatEffect').value || null,
+                        luckyTier: modal.querySelector('#giftLuckyTier').value || '',
                         videoAlpha: modal.querySelector('#giftVideoAlpha').checked ? 'stacked' : 'luma',
                         videoScale: parseInt(modal.querySelector('#giftVideoScale').value) || 150
                     };
@@ -1232,6 +1244,162 @@ class AdminDashboard {
                 this.loadGifts();
             } catch (error) { this.showToast(error.message, 'error'); }
         });
+    }
+
+    // ================= هدايا الحظ =================
+    LUCKY_TIER_LABELS = { normal: 'عادية', medium: 'متوسطة', premium: 'غالية' };
+
+    async loadLuckyGifts() {
+        const c = document.getElementById('luckyGiftsContainer');
+        try {
+            const data = await this.api('GET', '/lucky-gift/overview');
+            const tiers = ['normal', 'medium', 'premium'];
+            c.innerHTML = `
+                <div class="alert alert-info" style="margin-bottom:16px;">مجموع نسب الاحتمالات بكل فئة يجب أن يساوي 100% تماماً، وRTP (العائد المتوقع للمرسل) يجب أن يبقى أقل من نسبة الصندوق (poolPct)، وhostPct + RTP×0.70 يجب ألا يتجاوز 80%.</div>
+                ${tiers.map(t => this.renderLuckyGiftTierCard(t, data.luckyGiftTiers[t], data.pools.find(p => p.tier === t))).join('')}
+                <div style="margin:16px 0;"><button class="btn btn-primary" id="saveLuckyTiersBtn"><i class="fas fa-save"></i> حفظ كل الفئات</button></div>
+                <div class="card p-3">
+                    <h3><i class="fas fa-trophy"></i> أحدث المكاسب الكبيرة (×10 فأعلى)</h3>
+                    ${!data.recentBigWins.length ? '<p class="text-muted">لا توجد مكاسب كبيرة بعد</p>' : `
+                    <div class="table-responsive"><table class="table"><thead><tr>
+                        <th>المستخدم</th><th>الهدية</th><th>المضاعف</th><th>المبلغ</th><th>الفئة</th><th>الوقت</th>
+                    </tr></thead><tbody>
+                        ${data.recentBigWins.map(w => `
+                            <tr>
+                                <td>${escapeHtml(w.user)}</td>
+                                <td>${escapeHtml(w.gift)}</td>
+                                <td>×${w.multiplier}</td>
+                                <td>${w.amount.toLocaleString('en-US')}</td>
+                                <td>${this.LUCKY_TIER_LABELS[w.tier] || w.tier}</td>
+                                <td>${new Date(w.createdAt).toLocaleString('ar-SA')}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody></table></div>`}
+                </div>
+            `;
+
+            tiers.forEach((t) => this.wireLuckyTierCard(t));
+            c.querySelectorAll('[data-topup-tier]').forEach((btn) =>
+                btn.addEventListener('click', () => this.submitLuckyPoolTopup(btn.dataset.topupTier)));
+            document.getElementById('saveLuckyTiersBtn').addEventListener('click', () => this.saveLuckyGiftTiers());
+        } catch (error) {
+            c.innerHTML = `<div class="empty-state"><p class="text-danger">${escapeHtml(error.message)}</p></div>`;
+        }
+    }
+
+    renderLuckyGiftTierCard(tierKey, cfg, pool) {
+        return `
+        <div class="card p-3" data-lucky-tier="${tierKey}" style="margin-bottom:16px;">
+            <h3>فئة: ${this.LUCKY_TIER_LABELS[tierKey]}</h3>
+            <div class="table-responsive"><table class="table">
+                <thead><tr><th>المضاعف ×</th><th>الاحتمال %</th><th></th></tr></thead>
+                <tbody>
+                    ${cfg.odds.map((row) => `
+                        <tr data-odds-row>
+                            <td><input type="number" class="form-control" data-odds-multiplier value="${row.multiplier}" step="any" min="0"></td>
+                            <td><input type="number" class="form-control" data-odds-probability value="${row.probability}" step="any" min="0"></td>
+                            <td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table></div>
+            <button type="button" class="btn btn-secondary btn-sm" data-add-odds-row style="margin-bottom:10px;"><i class="fas fa-plus"></i> إضافة صف</button>
+            <div class="row">
+                <div class="form-group"><label>حصة المضيف % (hostPct)</label><input type="number" class="form-control" data-host-pct value="${(cfg.hostPct * 100).toFixed(3)}" step="any" min="0"></div>
+                <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${(cfg.roomPct * 100).toFixed(3)}" step="any" min="0"></div>
+                <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${(cfg.poolPct * 100).toFixed(3)}" step="any" min="0"></div>
+                <div class="form-group"><label>أقصى ربح للمرة (perWinCap)</label><input type="number" class="form-control" data-per-win-cap value="${cfg.perWinCap}" min="1"></div>
+                <div class="form-group"><label>أقصى ربح باليوم (dailyWinCap)</label><input type="number" class="form-control" data-daily-win-cap value="${cfg.dailyWinCap}" min="1"></div>
+            </div>
+            <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
+            <div style="display:flex;align-items:center;gap:10px;border-top:1px solid #2a2f45;padding-top:10px;flex-wrap:wrap;">
+                <span>رصيد الصندوق: <strong data-pool-balance>${(pool?.poolBalance || 0).toLocaleString('en-US')}</strong> كوينز</span>
+                <input type="number" class="form-control" style="width:140px;" placeholder="المبلغ" data-topup-amount="${tierKey}" min="1">
+                <button type="button" class="btn btn-primary btn-sm" data-topup-tier="${tierKey}"><i class="fas fa-plus"></i> إضافة رصيد للصندوق</button>
+            </div>
+        </div>`;
+    }
+
+    wireLuckyTierCard(tierKey) {
+        const card = document.querySelector(`[data-lucky-tier="${tierKey}"]`);
+        const recalc = () => this.recalcLuckyTierSummary(tierKey);
+        card.addEventListener('input', recalc);
+        card.querySelector('[data-add-odds-row]').addEventListener('click', () => {
+            const tbody = card.querySelector('tbody');
+            const tr = document.createElement('tr');
+            tr.dataset.oddsRow = '';
+            tr.innerHTML = `<td><input type="number" class="form-control" data-odds-multiplier value="0" step="any" min="0"></td><td><input type="number" class="form-control" data-odds-probability value="0" step="any" min="0"></td><td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>`;
+            tbody.appendChild(tr);
+            tr.querySelector('[data-remove-odds-row]').addEventListener('click', () => { tr.remove(); recalc(); });
+            recalc();
+        });
+        card.querySelectorAll('[data-remove-odds-row]').forEach((btn) =>
+            btn.addEventListener('click', () => { btn.closest('tr').remove(); recalc(); }));
+        recalc();
+    }
+
+    // ✅ نسخة عرض فقط من validateLuckyGiftTier (server/models/SystemSettings.js) — تحذير فوري
+    // بالواجهة، الخادم يبقى المصدر الحقيقي للتحقق قبل أي حفظ فعلي
+    recalcLuckyTierSummary(tierKey) {
+        const card = document.querySelector(`[data-lucky-tier="${tierKey}"]`);
+        let sum = 0, rtp = 0;
+        card.querySelectorAll('[data-odds-row]').forEach((row) => {
+            const m = parseFloat(row.querySelector('[data-odds-multiplier]').value) || 0;
+            const p = parseFloat(row.querySelector('[data-odds-probability]').value) || 0;
+            sum += p;
+            rtp += (m * p) / 100;
+        });
+        const hostPct = (parseFloat(card.querySelector('[data-host-pct]').value) || 0) / 100;
+        const poolPct = (parseFloat(card.querySelector('[data-pool-pct]').value) || 0) / 100;
+        const sumOk = Math.abs(sum - 100) < 0.001;
+        const rtpOk = rtp < poolPct;
+        const goldenOk = (hostPct + rtp * 0.70) <= 0.80;
+        card.querySelector('[data-lucky-summary]').innerHTML = `
+            <span style="color:${sumOk ? '#22c55e' : '#ef4444'}">مجموع الاحتمالات: ${sum.toFixed(3)}% ${sumOk ? '✓' : '✗ يجب أن يساوي 100%'}</span>
+            &nbsp;|&nbsp; <span style="color:${rtpOk ? '#22c55e' : '#ef4444'}">RTP: ${(rtp * 100).toFixed(3)}% ${rtpOk ? '✓' : '✗ يجب أن يكون أقل من poolPct'}</span>
+            &nbsp;|&nbsp; <span style="color:${goldenOk ? '#22c55e' : '#ef4444'}">hostPct+RTP×0.70: ${((hostPct + rtp * 0.70) * 100).toFixed(2)}% ${goldenOk ? '✓' : '✗ يجب ألا يتجاوز 80%'}</span>
+        `;
+    }
+
+    collectLuckyTierPayload(tierKey) {
+        const card = document.querySelector(`[data-lucky-tier="${tierKey}"]`);
+        const odds = [...card.querySelectorAll('[data-odds-row]')].map((row) => ({
+            multiplier: parseFloat(row.querySelector('[data-odds-multiplier]').value) || 0,
+            probability: parseFloat(row.querySelector('[data-odds-probability]').value) || 0
+        }));
+        return {
+            odds,
+            hostPct: (parseFloat(card.querySelector('[data-host-pct]').value) || 0) / 100,
+            roomPct: (parseFloat(card.querySelector('[data-room-pct]').value) || 0) / 100,
+            poolPct: (parseFloat(card.querySelector('[data-pool-pct]').value) || 0) / 100,
+            perWinCap: parseInt(card.querySelector('[data-per-win-cap]').value) || 0,
+            dailyWinCap: parseInt(card.querySelector('[data-daily-win-cap]').value) || 0
+        };
+    }
+
+    async saveLuckyGiftTiers() {
+        const tiers = {
+            normal: this.collectLuckyTierPayload('normal'),
+            medium: this.collectLuckyTierPayload('medium'),
+            premium: this.collectLuckyTierPayload('premium')
+        };
+        try {
+            await this.api('POST', '/lucky-gift/tiers', { tiers });
+            this.showToast('تم حفظ فئات هدايا الحظ', 'success');
+            this.loadLuckyGifts();
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+
+    async submitLuckyPoolTopup(tierKey) {
+        const card = document.querySelector(`[data-lucky-tier="${tierKey}"]`);
+        const input = card.querySelector(`[data-topup-amount="${tierKey}"]`);
+        const amount = parseInt(input.value);
+        if (!Number.isFinite(amount) || amount <= 0) { this.showToast('أدخل قيمة صالحة أكبر من صفر', 'error'); return; }
+        try {
+            await this.api('POST', `/lucky-gift/pool/${tierKey}/seed`, { amount });
+            this.showToast('تم إضافة الرصيد للصندوق', 'success');
+            this.loadLuckyGifts();
+        } catch (error) { this.showToast(error.message, 'error'); }
     }
 
     // ================= الفقاعات وإعلانات الدخول (CosmeticItem) =================

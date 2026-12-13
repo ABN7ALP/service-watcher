@@ -16,17 +16,26 @@ function isCosmeticActive(expiresAt) {
     return !!expiresAt && new Date(expiresAt).getTime() > Date.now();
 }
 
+// ✅ feat/missing-admin-controls: متجر الدخوليات يحتاج نفس الكتالوج بالضبط (ownedCosmetics/
+// purchase/equip أصلاً عامّان على item.type) — ?type=entrance يجلب الدخوليات بدل الفقاعات،
+// بلا مسار/تحكّم جديد منفصل
 exports.getShop = async (req, res) => {
     try {
-        const items = await CosmeticItem.find({ type: 'bubble', source: 'shop', isActive: true }).sort('sortOrder');
-        const user = await User.findById(req.user.id).select('ownedCosmetics activeBubbleCosmetic activeBubbleCosmeticExpiresAt coins');
+        const type = req.query?.type === 'entrance' ? 'entrance' : 'bubble';
+        const items = await CosmeticItem.find({ type, source: 'shop', isActive: true }).sort('sortOrder');
+        const user = await User.findById(req.user.id).select(
+            type === 'entrance'
+                ? 'ownedCosmetics activeEntranceCosmetic activeEntranceCosmeticExpiresAt coins'
+                : 'ownedCosmetics activeBubbleCosmetic activeBubbleCosmeticExpiresAt coins'
+        );
         const ownedMap = new Map(
             user.ownedCosmetics
                 .filter(o => isCosmeticActive(o.expiresAt))
                 .map(o => [o.item.toString(), o])
         );
-        const activeId = (user.activeBubbleCosmetic && isCosmeticActive(user.activeBubbleCosmeticExpiresAt))
-            ? user.activeBubbleCosmetic.toString() : null;
+        const activeId = type === 'entrance'
+            ? ((user.activeEntranceCosmetic && isCosmeticActive(user.activeEntranceCosmeticExpiresAt)) ? user.activeEntranceCosmetic.toString() : null)
+            : ((user.activeBubbleCosmetic && isCosmeticActive(user.activeBubbleCosmeticExpiresAt)) ? user.activeBubbleCosmetic.toString() : null);
 
         res.status(200).json({
             status: 'success',

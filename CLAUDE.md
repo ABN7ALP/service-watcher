@@ -113,3 +113,16 @@ Added after the owner's review of PR #193 (lucky gifts). Standing, permanent —
 - **Real browser, real flow.** Drive actual Chromium via Playwright at 360px: log in through the real login page, open the real screens, perform the real action (send the gift, buy the item, save the form), and screenshot what actually rendered — not a staged DOM state.
 - **Real assets when they exist.** Use the owner-provided assets if any exist for the feature; fall back to a placeholder only when none exist, and say so explicitly in the PR/reply.
 - **If blocked, stop and say exactly what blocks it** (no network path to the `mongodb-memory-server` binary, ReplSet init failing in this container, etc.) — never silently fall back to a mock/static page instead.
+
+---
+
+## ✅ Definition of done
+
+Added after PR #193/#192/#184 merged with real server logic but no way for anyone to actually configure or reach the feature. Standing, permanent — applies to every future feature against this repo.
+
+A feature is not done when its server/socket logic merges. It is done only when both of the following ship in the same PR, with screenshots proving each:
+
+- **(a) Admin controls** to configure and enable it — the knobs a real operator needs (odds/prices/caps/toggles/content), not just a hardcoded default that happens to work.
+- **(b) A visible user entry point** — a real button/tab/section a user can actually find and use, not just a working API route nobody links to.
+
+PR screenshots must show both (a) and (b) from the real running app, per the verification standard above. A "قادم/قريباً" placeholder instead of a working entry point is not a finished feature.
