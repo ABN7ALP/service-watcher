@@ -940,6 +940,64 @@ exports.updateSystemSettings = async (req, res) => {
   }
 };
 
+// ✅ feat/lucky-gifts: تحديث منفصل عن updateSystemSettings العام عمداً — القاعدة التجارية
+// (validateLuckyGiftTiers) أكثر تعقيداً من أي حقل آخر بـallowedFields هناك (تحسب RTP من
+// odds بالكامل)، فتستحق مسارها ورسائل رفضها الواضحة الخاصة بها
+exports.updateLuckyGiftTiers = async (req, res) => {
+  try {
+    const SystemSettings = require('../models/SystemSettings');
+    const { admin } = req;
+    const { tiers } = req.body;
+
+    try {
+      SystemSettings.validateLuckyGiftTiers(tiers);
+    } catch (validationError) {
+      return res.status(400).json({ success: false, message: validationError.message });
+    }
+
+    const settings = await SystemSettings.findOneAndUpdate(
+      { singletonKey: 'main' },
+      { luckyGiftTiers: tiers, updatedBy: admin._id },
+      { new: true, upsert: true }
+    );
+
+    await AdminLog.logAction({
+      admin: admin._id, action: 'update_lucky_gift_tiers', details: tiers, severity: 'warning', ipAddress: req.ip
+    });
+
+    res.json({ success: true, message: 'تم تحديث فئات هدايا الحظ بنجاح', luckyGiftTiers: settings.luckyGiftTiers });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ✅ seed صندوق جائزة فئة — إضافة فقط (لا يسمح بتصفير/تسليب الصندوق من هنا، استخدم المعدّل
+// السالب فقط لتصحيح خطأ إدخال سابق وبوعي كامل أنه قد يرفض سحوبات لاحقة لو هبط تحت الصفر)
+exports.seedLuckyGiftPool = async (req, res) => {
+  try {
+    const LuckyGiftPool = require('../models/LuckyGiftPool');
+    const { tier } = req.params;
+    const amount = Number(req.body.amount);
+    if (!['normal', 'medium', 'premium'].includes(tier)) {
+      return res.status(400).json({ success: false, message: 'فئة غير صالحة' });
+    }
+    if (!Number.isFinite(amount) || amount === 0) {
+      return res.status(400).json({ success: false, message: 'قيمة التعديل غير صالحة' });
+    }
+    const pool = await LuckyGiftPool.findOneAndUpdate(
+      { tier, poolBalance: { $gte: Math.max(0, -amount) } },
+      { $inc: { poolBalance: amount }, $setOnInsert: { tier } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+    await AdminLog.logAction({
+      admin: req.admin._id, action: 'seed_lucky_gift_pool', details: { tier, amount }, severity: 'warning', ipAddress: req.ip
+    });
+    res.json({ success: true, message: 'تم تحديث صندوق الفئة', pool });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // ✅ صورتا شرح "أين أجد رقم العملية؟" بنافذة شام كاش — رفع فعلي (لا رابط نصّي)، نفس middleware
 // الإيصال (receiptUpload — صور فقط 5MB) + assertRealType الحاسم على البايتات الفعلية هنا أيضاً
 exports.uploadShamCashHelpImage = async (req, res) => {
@@ -1028,8 +1086,9 @@ exports.adjustUserFunds = async (req, res) => {
         }
         try {
           if (coinChange < 0) {
-            const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(userId, -coinChange, session);
+            const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(userId, -coinChange, session);
             if (fromBonus > 0) entries.push({ user: userId, wallet: 'coins_bonus', delta: -fromBonus, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-bonus`, meta: { reason: reason.trim(), admin: admin._id } });
+            if (fromLucky > 0) entries.push({ user: userId, wallet: 'coins_lucky', delta: -fromLucky, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-lucky`, meta: { reason: reason.trim(), admin: admin._id } });
             if (fromPaid > 0) entries.push({ user: userId, wallet: 'coins_paid', delta: -fromPaid, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-paid`, meta: { reason: reason.trim(), admin: admin._id } });
           } else if (coinChange > 0) {
             entries.push({ user: userId, wallet: 'coins_paid', delta: coinChange, type: 'adjustment', refType: 'AdminAdjustment', refId: idemBase, idempotencyKey: `${idemBase}:coins-paid`, meta: { reason: reason.trim(), admin: admin._id } });

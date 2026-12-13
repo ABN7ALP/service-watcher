@@ -264,7 +264,7 @@ describe('walletService.computeCoinSpendSplit — البونص أولاً ثم �
         wireMocks(db);
         const session = await mongoose.startSession();
         const split = await walletService.computeCoinSpendSplit('u1', 60, session);
-        expect(split).toEqual({ fromBonus: 60, fromPaid: 0 });
+        expect(split).toEqual({ fromBonus: 60, fromLucky: 0, fromPaid: 0 });
     });
 
     test('رصيد بونص غير كافٍ: يُستنفَد البونص بالكامل والباقي من المدفوع', async () => {
@@ -273,7 +273,7 @@ describe('walletService.computeCoinSpendSplit — البونص أولاً ثم �
         wireMocks(db);
         const session = await mongoose.startSession();
         const split = await walletService.computeCoinSpendSplit('u1', 60, session);
-        expect(split).toEqual({ fromBonus: 20, fromPaid: 40 });
+        expect(split).toEqual({ fromBonus: 20, fromLucky: 0, fromPaid: 40 });
     });
 
     test('لا بونص إطلاقاً: كل المبلغ من المدفوع', async () => {
@@ -282,7 +282,7 @@ describe('walletService.computeCoinSpendSplit — البونص أولاً ثم �
         wireMocks(db);
         const session = await mongoose.startSession();
         const split = await walletService.computeCoinSpendSplit('u1', 60, session);
-        expect(split).toEqual({ fromBonus: 0, fromPaid: 60 });
+        expect(split).toEqual({ fromBonus: 0, fromLucky: 0, fromPaid: 60 });
     });
 
     test('مجموع الرصيدين غير كافٍ: INSUFFICIENT_FUNDS', async () => {

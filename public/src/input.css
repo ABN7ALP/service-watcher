@@ -8157,3 +8157,155 @@ body.gfx-weak-device.in-voice-room .pk__computing {
    .announcement-popup-* بالـDOM معرّفات/محدِّدات اختبار فقط */
 
 
+
+/* ✅ feat/lucky-gifts (مراجعة PR #193 — بند C): البانر امتداد مُلحَق فعلياً بأعلى حافة الشيت —
+   نفس خلفية/حد .gsheet تماماً، زوايا علوية مستديرة فقط وحافة سفلى مستقيمة متّصلة بالشيت (لا
+   كبسولة مستديرة منفصلة كما كان)، ينزلق للأسفل (max-height) فقط وقت اختيار هدية حظ عبر .show
+   ويُطوى تلقائياً عند اختيار أي هدية أخرى. .gsheet-shell عمود يضم البانر فوق .gsheet مباشرة */
+.gsheet-shell { width: 100%; }
+#gsheet-lucky-banner {
+    max-height: 0; opacity: 0; overflow: hidden; width: 100%;
+    background: linear-gradient(180deg, #1d1629, #15101f 30%);
+    border: 1px solid rgba(252,211,77,.35); border-bottom: 0;
+    border-radius: 16px 16px 0 0;
+    transition: max-height .25s ease, opacity .2s ease;
+}
+#gsheet-lucky-banner.show { max-height: 56px; opacity: 1; }
+/* ✅ مراجعة PR #193 (الجولة الأخيرة — بند 3): زوايا الشيت العلوية تُسطَّح (0) وقت ظهور البانر
+   كي يُقرآ الاثنان كقطعة واحدة متصلة بلا نتوء مستدير بينهما */
+.gsheet-shell.lucky-attached .gsheet { border-radius: 0 0 0 0; }
+@media (min-width: 768px) { .gsheet-shell.lucky-attached .gsheet { border-radius: 0 0 22px 22px; } }
+.lucky-gift-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.lucky-gift-banner-text { flex: 1; font-size: 12px; font-weight: 800; color: #fde68a; }
+.lucky-gift-rules-link {
+    background: none; border: 1px solid rgba(252,211,77,.5); color: #fde68a; border-radius: 999px;
+    font-size: 11px; font-weight: 700; padding: 3px 10px; cursor: pointer; flex-shrink: 0;
+}
+.lucky-gift-mute-btn { background: none; border: 0; color: #d8c9f5; font-size: 13px; padding: 4px; flex-shrink: 0; }
+
+/* ✅ ملء الشاشة فعلياً الآن — يُلحَق بـ#gift-fx-ui (fixed+inset:0+z-index:606 عبر getGiftStageOverlay
+   بـapp.js)، لا صندوق صغير مقيَّد كما كان بالشيت المستقل القديم (سبب تقطيع/تداخل ×100 بمراجعة PR) */
+.lucky-fx-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 5; }
+.lucky-fx-coin {
+    position: fixed; z-index: 607; font-size: 20px; pointer-events: none;
+    animation: luckyCoinFly .7s cubic-bezier(.3,.6,.4,1) forwards;
+}
+@keyframes luckyCoinFly { to { transform: translate(var(--dx), var(--dy)) scale(.35); opacity: 0; } }
+/* ✅ مراجعة PR #193 (بند 3): fixed + إحداثيات البداية/الوجهة بمتغيرات --dx/--dy (مثل .lucky-fx-coin
+   تماماً) كي يطير النص نحو زر الهدايا فعلياً، لا نص عائم ثابت فوق مقعد المضيف دوماً */
+.lucky-fx-float {
+    position: fixed; transform: translate(-50%, -50%); font-weight: 900; font-size: 18px;
+    color: #fde68a; text-shadow: 0 2px 6px #000; animation: luckyFloatToTarget 1.3s ease-in forwards; z-index: 1;
+}
+/* ✅ مراجعة PR #193 (بند F): طبقة خلفية خاصة ناعمة شعاعية مظلمة خلف الرقم فقط (لا ملء الشاشة
+   كالجاكبوت) كي لا يتداخل مع نصوص/عناصر الغرفة خلفه — مقصورة على حالة الربح الفعلي ×1-×5، لا
+   رسالة "حظ أوفر" الصفرية ولا fallback (أصغر وثابتة، لا تحتاج هذا التعزيز) */
+.lucky-fx-float:not(.lucky-fx-zero):not(.lucky-fx-float-fallback)::before {
+    content: ''; position: absolute; inset: -20px -32px; z-index: -1; border-radius: 999px;
+    background: radial-gradient(circle, rgba(5,2,12,.75) 0%, rgba(5,2,12,.35) 55%, transparent 75%);
+}
+.lucky-fx-float.lucky-fx-zero { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); font-size: 12px; color: #c4b5fd; animation: luckyFloatUp 1.3s ease-out forwards; }
+/* الهدف (زر الإرسال/أيقونة الرصيد) غير موجود بالصفحة الحالية — رجوع آمن لنفس سلوك التعويم القديم */
+.lucky-fx-float.lucky-fx-float-fallback { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); animation: luckyFloatUp 1.3s ease-out forwards; }
+@keyframes luckyFloatUp { from { transform: translate(-50%, 0); opacity: 1; } to { transform: translate(-50%, -60px); opacity: 0; } }
+@keyframes luckyFloatToTarget { 0% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 70% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(.4); opacity: 0; } }
+
+.lucky-fx-mid {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; animation: luckyPop 2s ease-out forwards; z-index: 1;
+}
+/* ✅ مراجعة PR #193 (بند F): نفس خلفية ×1-×5 الناعمة أعلاه، مقيَّدة بحجم الرقم (×10) نفسه */
+.lucky-fx-mid::before {
+    content: ''; position: absolute; inset: -20px -30px; z-index: -1; border-radius: 24px;
+    background: radial-gradient(circle, rgba(5,2,12,.78) 0%, rgba(5,2,12,.4) 55%, transparent 78%);
+}
+.lucky-fx-mid b { display: block; font-size: 48px; font-weight: 900; color: #fde68a; text-shadow: 0 3px 0 #92400e; font-style: italic; }
+.lucky-fx-mid span { display: inline-block; margin-top: 4px; background: rgba(0,0,0,.55); border: 1px solid #fde68a; border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 800; color: #fff; }
+@keyframes luckyPop { 0% { transform: translate(-50%, -50%) scale(.3); opacity: 0; } 15% { transform: translate(-50%, -50%) scale(1.15); opacity: 1; } 25% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { transform: translate(-50%, calc(-50% - 12px)); opacity: 0; } }
+
+/* ✅ مراجعة PR #193 (بند 2): inset:0 لا -10px — القيمة السالبة كانت تتجاوز حدود #gift-fx-ui
+   (overflow:hidden) فتُقصّ الحافة/آخر رقم. خلفية شبه معتّمة كاملة (لا تدرّج شفاف يُظهر الشيت
+   خلفها) كي لا يتداخل نص الربح مع صفوف الشيت (مستوى الثروة/Lv.1) تحتها */
+.lucky-fx-jackpot {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(circle at 50% 42%, rgba(251,191,36,.6), rgba(124,58,237,.55) 40%, rgba(5,2,12,.92) 72%);
+    animation: luckyFade 4s ease-out forwards;
+}
+.lucky-fx-jtxt { font-size: 16px; font-weight: 900; color: #fff; letter-spacing: .04em; }
+.lucky-fx-jmult { font-size: 56px; font-weight: 900; line-height: 1.2; padding: 0 8px; overflow: visible; background: linear-gradient(#fff7c2, #fbbf24 50%, #b45309); -webkit-background-clip: text; background-clip: text; color: transparent; font-style: italic; }
+.lucky-fx-jwin { display: inline-block; margin-top: 6px; font-size: 20px; font-weight: 900; color: #fde68a; }
+@keyframes luckyFade { 0% { opacity: 0; } 8% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
+
+.lucky-gift-chat-line {
+    background: linear-gradient(90deg, rgba(251,191,36,.2), rgba(168,85,247,.2)); color: #fde68a;
+    padding: 5px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; max-width: 92%;
+}
+
+/* 🛡️ مراجعة PR #193 (بند 5): لا text-overflow:ellipsis هنا — القص يتم مسبقاً بـJS
+   (luckyResultLineHTML) على اسم المرسل نفسه، خارج أي bdi، لتفادي أي تقاطع بين خوارزمية
+   القص بالمتصفح وعزل bdi لرمز المضاعف (overflow:hidden وحدها تبقى كشبكة أمان أخيرة) */
+.lucky-gift-top-room-banner {
+    position: fixed; top: 54px; left: 50%; transform: translateX(-50%); z-index: 400; max-width: 92vw;
+    background: linear-gradient(90deg, #b45309, #7c3aed); border: 1.5px solid #fde68a; border-radius: 999px;
+    padding: 6px 16px; font-size: 12px; font-weight: 800; color: #fff; box-shadow: 0 0 16px rgba(251,191,36,.5);
+    animation: luckyBannerInOut 4.5s ease-in-out forwards; white-space: nowrap; overflow: hidden;
+}
+@keyframes luckyBannerInOut { 0% { opacity: 0; transform: translate(-50%, -8px); } 10% { opacity: 1; transform: translate(-50%, 0); } 85% { opacity: 1; } 100% { opacity: 0; } }
+
+.lucky-gift-global-marquee {
+    position: fixed; top: 14px; left: 0; right: 0; z-index: 500; pointer-events: none; overflow: hidden;
+}
+/* > مباشر فقط — يستهدف .lucky-result-row وحدها (الابن المباشر الوحيد)، لا يُسرّب الشارة
+   الذهبية على البلاطات الداخلية (الاسم/×N/المبلغ) */
+.lucky-gift-global-marquee > span {
+    display: inline-flex; white-space: nowrap; background: linear-gradient(90deg, #be185d, #f59e0b);
+    border: 1.5px solid #fde68a; border-radius: 999px; padding: 6px 18px; font-size: 13px; font-weight: 800; color: #fff;
+    box-shadow: 0 0 16px rgba(251,191,36,.5); animation: luckyMarquee 6s linear forwards;
+}
+@keyframes luckyMarquee { 0% { transform: translateX(100vw); } 100% { transform: translateX(-120%); } }
+
+/* 🛡️ مراجعة PR #193 (بند 5): السبب الجزئي المؤكَّد سابقاً (تشكيل خط Cairo/Baloo للرموز اللاتينية
+   الصغيرة) — يبقى كطبقة حماية إضافية؛ المحتوى هنا لاتيني بحت (×N/المبلغ) فلا حاجة لخط عربي */
+.lucky-gift-banner-text bdi, .lucky-gift-rules-table td[dir="ltr"], .lucky-fx-float bdi,
+.lucky-fx-mid b, .lucky-fx-mid span bdi, .lucky-fx-jmult, .lucky-fx-jwin bdi,
+.lucky-result-mult, .lucky-result-amount {
+    font-family: Arial, Helvetica, sans-serif;
+}
+/* 🛡️ مراجعة PR #193 (الجولة السابعة — بند 1): الحل البنيوي النهائي — صفّ flex (لا نص سطري
+   مختلط) لكل من البانر العلوي/السطر الذهبي/الشريط العابر: كل عنصر (الاسم، "ربح"، بلاطة ×N،
+   "من"، اسم الهدية، بلاطة 🪙+المبلغ) بلاطة flex ذرّية مستقلة — ترتيبها محكوم بـflex-direction
+   وdirection:rtl على الحاوية فقط، لا بخوارزمية Unicode Bidi على نص متجاور، فلا توجد أي حدود
+   نصّية يمكن أن يُعاد ترتيبها عبرها بصرياً. لا قوسين ولا كلمة "كوينز" بعد الآن */
+.lucky-result-row {
+    display: inline-flex; direction: rtl; align-items: center; gap: 6px; flex-wrap: nowrap; vertical-align: middle;
+    max-width: 100%;
+}
+.lucky-gift-chat-line .lucky-result-row { flex-wrap: wrap; }
+.lucky-result-icon, .lucky-result-plain { flex: none; }
+.lucky-result-name, .lucky-result-gift {
+    flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lucky-result-mult {
+    direction: ltr; unicode-bidi: isolate; display: inline-flex; flex: none; font-weight: 900;
+    background: linear-gradient(135deg, #fde68a, #f59e0b); color: #3b1d06; border-radius: 999px;
+    padding: 1px 10px; line-height: 1.5; box-shadow: 0 0 6px rgba(251,191,36,.6);
+}
+.lucky-result-amount {
+    direction: ltr; unicode-bidi: isolate; display: inline-flex; align-items: center; gap: 3px; flex: none;
+    color: #fde68a; font-weight: 800;
+}
+.lucky-result-coin-icon { font-size: .95em; }
+
+.lucky-gift-rules-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 340; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.lucky-gift-rules-card { position: relative; background: #1c1233; border: 1px solid #33264f; border-radius: 16px; padding: 16px; max-width: 360px; width: 100%; color: #f4eeff; max-height: 80vh; overflow-y: auto; }
+.lucky-gift-rules-card h3 { margin: 0 0 8px; font-size: 16px; }
+.lucky-gift-rules-close { position: absolute; top: 10px; left: 12px; background: none; border: 0; color: #a597c4; font-size: 22px; cursor: pointer; }
+.lucky-gift-rules-body p { font-size: 12px; color: #a597c4; line-height: 1.7; margin: 0 0 8px; }
+.lucky-gift-rules-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.lucky-gift-rules-table td { padding: 6px 4px; border-bottom: 1px solid #33264f; }
+.lucky-gift-rules-note { color: #fde68a !important; font-weight: 700; }
+.lucky-gift-rules-error { color: #f87171 !important; }
+.lucky-gift-rules-loading { text-align: center; padding: 24px; color: #a597c4; }
+
+@media (prefers-reduced-motion: reduce) {
+    .lucky-fx-float, .lucky-fx-mid, .lucky-fx-jackpot, .lucky-gift-top-room-banner, .lucky-gift-global-marquee span, .lucky-fx-coin { animation-duration: .01ms !important; }
+}

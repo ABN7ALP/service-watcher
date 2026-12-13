@@ -18,7 +18,7 @@ const SCAN_DIRS = ['controllers', 'services', 'sockets', 'utils'];
 // مصدر الحقيقة — تُستثنى بالاسم صريحاً لا بمسار عام فضفاض
 const ALLOWED_BASENAMES = new Set(['walletService.js', 'walletRedenominationMigration.js']);
 
-const WALLET_FIELDS = ['coins', 'balance', 'walletCoinsPaid', 'walletCoinsBonus', 'walletBeansW', 'walletBeansP', 'walletUsdCents'];
+const WALLET_FIELDS = ['coins', 'balance', 'walletCoinsPaid', 'walletCoinsBonus', 'walletCoinsLucky', 'walletBeansW', 'walletBeansP', 'walletUsdCents'];
 const FIELD_GROUP = WALLET_FIELDS.join('|');
 const PATTERNS = [
     new RegExp(`\\$inc\\s*:\\s*\\{[^}]*\\b(${FIELD_GROUP})\\b`),

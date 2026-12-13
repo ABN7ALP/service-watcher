@@ -6,6 +6,7 @@ const LedgerEntry = require('../models/LedgerEntry');
 const WALLET_TO_USER_FIELD = {
     coins_paid: 'walletCoinsPaid',
     coins_bonus: 'walletCoinsBonus',
+    coins_lucky: 'walletCoinsLucky',
     beans_w: 'walletBeansW',
     beans_p: 'walletBeansP',
     usd_cents: 'walletUsdCents',
@@ -56,7 +57,7 @@ async function post(entries, session) {
 
         // ✅ coins/balance (الحقلان القديمان اللذان تعتمد عليهما كل واجهات العرض الحالية) يبقيان
         // مرآة متزامنة تلقائياً مع كل تحديث محفظة — لا حاجة لأي تعديل بواجهة المستخدم بهذي المرحلة
-        const newCoinsTotal = updatedUser.walletCoinsPaid + updatedUser.walletCoinsBonus;
+        const newCoinsTotal = updatedUser.walletCoinsPaid + updatedUser.walletCoinsBonus + (updatedUser.walletCoinsLucky || 0);
         const newBalance = Math.round(updatedUser.walletUsdCents) / 100;
         if (updatedUser.coins !== newCoinsTotal || updatedUser.balance !== newBalance) {
             await User.updateOne({ _id: user }, { $set: { coins: newCoinsTotal, balance: newBalance } }, { session });
@@ -71,23 +72,28 @@ async function post(entries, session) {
 }
 
 /**
- * يحسب كيفية تقسيم خصم كوينز بين الرصيدين (البونص أولاً، ثم المدفوع) بناءً على قراءة حيّة
- * لرصيد المستخدم ضمن نفس المعاملة — القراءة الحيّة + حارسات $gte بـpost() معاً (لا القراءة
- * وحدها) هما ما يمنعان التسابق: أي تعارض كتابة متزامن على نفس المستند يُسقِط هذه المعاملة
- * بأكملها فتُعاد المحاولة تلقائياً (نمط Mongo write-conflict + session.withTransaction القائم).
- * @returns {Promise<{fromBonus:number, fromPaid:number}>}
+ * يحسب كيفية تقسيم خصم كوينز بين الأرصدة (البونص أولاً، ثم ربح الحظ، ثم المدفوع) بناءً على
+ * قراءة حيّة لرصيد المستخدم ضمن نفس المعاملة — القراءة الحيّة + حارسات $gte بـpost() معاً
+ * (لا القراءة وحدها) هما ما يمنعان التسابق: أي تعارض كتابة متزامن على نفس المستند يُسقِط هذه
+ * المعاملة بأكملها فتُعاد المحاولة تلقائياً (نمط Mongo write-conflict + session.withTransaction القائم).
+ * ✅ (fallback ||0) لـwalletCoinsLucky يحافظ على توافق أي مستند/mock قديم لا يحمل هذا الحقل بعد
+ * @returns {Promise<{fromBonus:number, fromLucky:number, fromPaid:number}>}
  */
 async function computeCoinSpendSplit(userId, amount, session) {
     if (!Number.isInteger(amount) || amount <= 0) throw new Error('computeCoinSpendSplit: amount يجب أن يكون عدداً صحيحاً موجباً');
-    const user = await User.findById(userId).select('walletCoinsBonus walletCoinsPaid').session(session);
+    const user = await User.findById(userId).select('walletCoinsBonus walletCoinsLucky walletCoinsPaid').session(session);
     if (!user) throw Object.assign(new Error('المستخدم غير موجود'), { code: 'USER_NOT_FOUND' });
-    const balance = user.walletCoinsBonus + user.walletCoinsPaid;
+    const bonus = user.walletCoinsBonus || 0;
+    const lucky = user.walletCoinsLucky || 0;
+    const paid = user.walletCoinsPaid || 0;
+    const balance = bonus + lucky + paid;
     if (balance < amount) {
         throw Object.assign(new Error('رصيد غير كافٍ لإتمام العملية'), { code: 'INSUFFICIENT_FUNDS', balance, needed: amount });
     }
-    const fromBonus = Math.min(user.walletCoinsBonus, amount);
-    const fromPaid = amount - fromBonus;
-    return { fromBonus, fromPaid };
+    const fromBonus = Math.min(bonus, amount);
+    const fromLucky = Math.min(lucky, amount - fromBonus);
+    const fromPaid = amount - fromBonus - fromLucky;
+    return { fromBonus, fromLucky, fromPaid };
 }
 
 /** مفتاح idempotency موحَّد: مصدر + نوع + معرّف ثابتَين يصفان العملية بلا تكرار محتمل */

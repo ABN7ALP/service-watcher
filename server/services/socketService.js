@@ -2527,9 +2527,10 @@ socket.on('refreshBlockData', async () => {
                                 });
                                 await walletService.post(entries, session);
                             } else {
-                                const { fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(socket.user._id, config.price, session);
+                                const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(socket.user._id, config.price, session);
                                 const entries = [];
                                 if (fromBonus > 0) entries.push({ user: socket.user._id, wallet: 'coins_bonus', delta: -fromBonus, type: 'purchase', refType: 'RoomBattle', refId: idemBase, idempotencyKey: `${idemBase}:bonus` });
+                                if (fromLucky > 0) entries.push({ user: socket.user._id, wallet: 'coins_lucky', delta: -fromLucky, type: 'purchase', refType: 'RoomBattle', refId: idemBase, idempotencyKey: `${idemBase}:lucky` });
                                 if (fromPaid > 0) entries.push({ user: socket.user._id, wallet: 'coins_paid', delta: -fromPaid, type: 'purchase', refType: 'RoomBattle', refId: idemBase, idempotencyKey: `${idemBase}:paid` });
                                 await walletService.post(entries, session);
                             }

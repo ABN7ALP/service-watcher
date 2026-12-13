@@ -82,9 +82,9 @@ exports.createCustomGift = async (req, res) => {
                 // ✅ دفتر الأستاذ (feat/wallet-ledger-v1): بونص أولاً ثم مدفوع — رسم التصميم
                 // مصروف خدمة (لا يذهب لمحفظة أي مستخدم آخر)، فلا قيد استلام مقابل
                 const idemBase = new mongoose.Types.ObjectId();
-                let fromBonus, fromPaid;
+                let fromBonus, fromLucky, fromPaid;
                 try {
-                    ({ fromBonus, fromPaid } = await walletService.computeCoinSpendSplit(userId, createCost, session));
+                    ({ fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(userId, createCost, session));
                 } catch (err) {
                     if (err.code === 'INSUFFICIENT_FUNDS') {
                         throw Object.assign(new Error(`رصيد الكوينز غير كافٍ (تحتاج ${createCost} كوينز لتصميم هدية)`), {
@@ -95,6 +95,7 @@ exports.createCustomGift = async (req, res) => {
                 }
                 const entries = [];
                 if (fromBonus > 0) entries.push({ user: userId, wallet: 'coins_bonus', delta: -fromBonus, type: 'custom_gift_fee', refType: 'CustomGift', refId: idemBase, idempotencyKey: `${idemBase}:fee-bonus` });
+                if (fromLucky > 0) entries.push({ user: userId, wallet: 'coins_lucky', delta: -fromLucky, type: 'custom_gift_fee', refType: 'CustomGift', refId: idemBase, idempotencyKey: `${idemBase}:fee-lucky` });
                 if (fromPaid > 0) entries.push({ user: userId, wallet: 'coins_paid', delta: -fromPaid, type: 'custom_gift_fee', refType: 'CustomGift', refId: idemBase, idempotencyKey: `${idemBase}:fee-paid` });
                 await walletService.post(entries, session);
                 const updatedUser = await User.findById(userId).select('coins').session(session);

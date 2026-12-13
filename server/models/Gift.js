@@ -93,6 +93,16 @@ const giftSchema = new mongoose.Schema({
   seatEffect: {
     type: String,
     default: null
+  },
+  // ✅ feat/lucky-gifts: هدية محظوظة (أدمن فقط) — tier يحدد أي جدول احتمالات/حدود بـ
+  // SystemSettings.luckyGiftTiers تُستخدَم عند الإرسال (راجع luckyGiftController.sendLuckyGift).
+  // null = هدية عادية، لا علاقة لها بمحرك الحظ إطلاقاً
+  lucky: {
+    tier: {
+      type: String,
+      enum: [null, 'normal', 'medium', 'premium'],
+      default: null
+    }
   }
 }, {
   timestamps: true
