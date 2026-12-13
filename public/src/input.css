@@ -8254,29 +8254,46 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 .lucky-gift-global-marquee {
     position: fixed; top: 14px; left: 0; right: 0; z-index: 500; pointer-events: none; overflow: hidden;
 }
-.lucky-gift-global-marquee span {
-    display: inline-block; white-space: nowrap; background: linear-gradient(90deg, #be185d, #f59e0b);
+/* > مباشر فقط — يستهدف .lucky-result-row وحدها (الابن المباشر الوحيد)، لا يُسرّب الشارة
+   الذهبية على البلاطات الداخلية (الاسم/×N/المبلغ) */
+.lucky-gift-global-marquee > span {
+    display: inline-flex; white-space: nowrap; background: linear-gradient(90deg, #be185d, #f59e0b);
     border: 1.5px solid #fde68a; border-radius: 999px; padding: 6px 18px; font-size: 13px; font-weight: 800; color: #fff;
     box-shadow: 0 0 16px rgba(251,191,36,.5); animation: luckyMarquee 6s linear forwards;
 }
 @keyframes luckyMarquee { 0% { transform: translateX(100vw); } 100% { transform: translateX(-120%); } }
 
-/* 🛡️ مراجعة PR #193 (بند 5): السبب الحقيقي (مؤكَّد بتشغيل حقيقي، عدة محاولات) ليس عزل bidi —
-   bdi/dir="ltr" وحتى unicode-bidi:bidi-override لا يُصلحانه؛ Cairo وBaloo Bhaijaan 2 كلاهما
-   أظهرا نفس العلة بأحجام صغيرة (تشكيل الخط لحرف "×" المجاور لأرقام، لا ترتيب bidi منطقي).
-   المحتوى هنا لاتيني بحت (×N) فلا حاجة لخط عربي إطلاقاً — نظام بلا أي تعقيد تشكيل */
+/* 🛡️ مراجعة PR #193 (بند 5): السبب الجزئي المؤكَّد سابقاً (تشكيل خط Cairo/Baloo للرموز اللاتينية
+   الصغيرة) — يبقى كطبقة حماية إضافية؛ المحتوى هنا لاتيني بحت (×N/المبلغ) فلا حاجة لخط عربي */
 .lucky-gift-banner-text bdi, .lucky-gift-rules-table td[dir="ltr"], .lucky-fx-float bdi,
 .lucky-fx-mid b, .lucky-fx-mid span bdi, .lucky-fx-jmult, .lucky-fx-jwin bdi,
-.lucky-gift-top-room-banner bdi, .lucky-gift-chat-line bdi, .lucky-gift-global-marquee bdi {
-    font-family: Arial, Helvetica, sans-serif; direction: ltr;
+.lucky-result-mult, .lucky-result-amount {
+    font-family: Arial, Helvetica, sans-serif;
 }
-/* 🛡️ مراجعة PR #193 (الجولة السادسة — بند 1+2): طلب صريح للمالك — bdi/dir="ltr" وحدها لا تكفي
-   بصرياً، فكل رقم/مضاعف لاتيني (×N والمبلغ) يُعامَل صندوقاً ذرّياً منفصلاً تماماً (inline-block)
-   بعزل bidi صريح بالـCSS نفسها (لا الاعتماد على سلوك bdi الضمني بالمتصفح وحده). ".lucky-paren-unit"
-   يضم "(" + الرقم + " كوينز)" كوحدة واحدة متجاورة فعلياً بالـDOM (راجع buildLuckyResultLineFragment)
-   كي لا يُعامَل القوس كنطاق bidi مستقل عن محتواه فيظهر تباعد/انعكاس بصري زائف حوله */
-.lucky-ltr-run { direction: ltr; unicode-bidi: isolate; display: inline-block; }
-.lucky-paren-unit { unicode-bidi: isolate; display: inline-block; }
+/* 🛡️ مراجعة PR #193 (الجولة السابعة — بند 1): الحل البنيوي النهائي — صفّ flex (لا نص سطري
+   مختلط) لكل من البانر العلوي/السطر الذهبي/الشريط العابر: كل عنصر (الاسم، "ربح"، بلاطة ×N،
+   "من"، اسم الهدية، بلاطة 🪙+المبلغ) بلاطة flex ذرّية مستقلة — ترتيبها محكوم بـflex-direction
+   وdirection:rtl على الحاوية فقط، لا بخوارزمية Unicode Bidi على نص متجاور، فلا توجد أي حدود
+   نصّية يمكن أن يُعاد ترتيبها عبرها بصرياً. لا قوسين ولا كلمة "كوينز" بعد الآن */
+.lucky-result-row {
+    display: inline-flex; direction: rtl; align-items: center; gap: 6px; flex-wrap: nowrap; vertical-align: middle;
+    max-width: 100%;
+}
+.lucky-gift-chat-line .lucky-result-row { flex-wrap: wrap; }
+.lucky-result-icon, .lucky-result-plain { flex: none; }
+.lucky-result-name, .lucky-result-gift {
+    flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lucky-result-mult {
+    direction: ltr; unicode-bidi: isolate; display: inline-flex; flex: none; font-weight: 900;
+    background: linear-gradient(135deg, #fde68a, #f59e0b); color: #3b1d06; border-radius: 999px;
+    padding: 1px 10px; line-height: 1.5; box-shadow: 0 0 6px rgba(251,191,36,.6);
+}
+.lucky-result-amount {
+    direction: ltr; unicode-bidi: isolate; display: inline-flex; align-items: center; gap: 3px; flex: none;
+    color: #fde68a; font-weight: 800;
+}
+.lucky-result-coin-icon { font-size: .95em; }
 
 .lucky-gift-rules-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 340; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .lucky-gift-rules-card { position: relative; background: #1c1233; border: 1px solid #33264f; border-radius: 16px; padding: 16px; max-width: 360px; width: 100%; color: #f4eeff; max-height: 80vh; overflow-y: auto; }
