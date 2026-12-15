@@ -992,6 +992,37 @@ exports.updateLuckyGiftTiers = async (req, res) => {
   }
 };
 
+// ✅ طلب صريح (عطل الكمية المالي ×66 — "تعريف الإنجاز"): قائمة الكمية المسموحة بمحرّك الكومبو
+// (شرائح الشيت) كانت ثابتة بالكود بلا أي ضابط إداري — قابلة للتعديل من هنا الآن
+exports.updateComboQuantities = async (req, res) => {
+  try {
+    const SystemSettings = require('../models/SystemSettings');
+    const { admin } = req;
+    const { quantities } = req.body;
+
+    try {
+      SystemSettings.validateComboQuantities(quantities);
+    } catch (validationError) {
+      return res.status(400).json({ success: false, message: validationError.message });
+    }
+
+    const sorted = [...new Set(quantities.map(Number))].sort((a, b) => a - b);
+    const settings = await SystemSettings.findOneAndUpdate(
+      { singletonKey: 'main' },
+      { comboQuantities: sorted, updatedBy: admin._id },
+      { new: true, upsert: true }
+    );
+
+    await AdminLog.logAction({
+      admin: admin._id, action: 'update_combo_quantities', details: { quantities: sorted }, severity: 'warning', ipAddress: req.ip
+    });
+
+    res.json({ success: true, message: 'تم تحديث قائمة الكمية بنجاح', quantities: settings.comboQuantities });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // ✅ seed صندوق جائزة فئة — إضافة فقط (لا يسمح بتصفير/تسليب الصندوق من هنا، استخدم المعدّل
 // السالب فقط لتصحيح خطأ إدخال سابق وبوعي كامل أنه قد يرفض سحوبات لاحقة لو هبط تحت الصفر)
 exports.seedLuckyGiftPool = async (req, res) => {

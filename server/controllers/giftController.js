@@ -635,7 +635,8 @@ exports.getGiftShop = async (req, res) => {
         const rules = {
             senderXpDivisor: GIFT_XP_SENDER_DIVISOR,
             requiredXpPerLevel: REQUIRED_XP_PER_LEVEL,
-            quantities: [...COMBO_QUANTITIES],
+            quantities: (Array.isArray(settings.comboQuantities) && settings.comboQuantities.length > 0)
+                ? [...settings.comboQuantities] : [...COMBO_QUANTITIES],
             comboWindowMs: COMBO_WINDOW_MS,
             // ✅ طلب صريح: "values from the server" لمودال "صمّم هديتك" — لا رقم ثابت بالعميل
             customGiftDesignFee: settings.customGiftDesignFeeCoins,
@@ -958,8 +959,18 @@ exports.sendGift = async (req, res) => {
 const COMBO_QUANTITIES = [1, 10, 66, 99, 188, 520, 1314];
 // 🛡️ chore/remove-legacy: حُذفت كميات التوافق الخلفي القديمة (×6/×166/×999 — كانت لعملاء
 // الواجهة المخبّأة قبل نشر هدايا v2، راجع PR #106) بعد مضيّ مهلة التوافق كاملة بلا عملاء قدامى
-const ALLOWED_COMBO_QTY = new Set(COMBO_QUANTITIES);
-exports.ALLOWED_COMBO_QTY = ALLOWED_COMBO_QTY;
+
+// ✅ طلب صريح (عطل الكمية المالي ×66 — "تعريف الإنجاز"): القائمة أعلاه الآن افتراضي احتياطي
+// فقط — المصدر الحقيقي SystemSettings.comboQuantities (قابل للتعديل من لوحة الإدارة، راجع
+// adminController.updateComboQuantities). يُستخدَم الافتراضي فقط لو لم تحمل الوثيقة أي قيمة بعد
+async function getAllowedComboQuantities() {
+    const SystemSettings = require('../models/SystemSettings');
+    const settings = await SystemSettings.getSettings();
+    const list = (Array.isArray(settings.comboQuantities) && settings.comboQuantities.length > 0)
+        ? settings.comboQuantities : COMBO_QUANTITIES;
+    return new Set(list);
+}
+exports.getAllowedComboQuantities = getAllowedComboQuantities;
 
 // ✅ طلب صريح (هدايا v2): مهلة انتهاء جلسة الكومبو بعد آخر ضغطة — رقم إعلاني فقط بواجهة
 // rules.comboWindowMs (العميل هو من يُطبِّقها فعلياً بعدّاد دائرة الكومبو)، لا إنفاذ خادمي مباشر لها حالياً
@@ -1001,7 +1012,8 @@ function getConnectedRoomUserIds(io, roomId) {
 // خاصة مباشرة) بلا أي تغيير
 async function prepareGiftComboSend({ senderId, giftId, quantity, taps = 1, recipientIds, roomId, audience, io }) {
     const qty = Number(quantity);
-    if (!ALLOWED_COMBO_QTY.has(qty)) {
+    const allowedComboQty = await getAllowedComboQuantities();
+    if (!allowedComboQty.has(qty)) {
         throw Object.assign(new Error('كمية غير صالحة'), { code: 'BAD_QTY' });
     }
     // ✅ fix/gift-send-batching: رُفعت من 60 إلى 200 (طلب صريح — سقف معقول لكل دفعة واحدة، كافٍ
@@ -1618,9 +1630,36 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 // وحدة مؤهّلة (×10 فصاعداً) بنفس تدرّج sendLuckyGift الفردي بالضبط، وحدة بوحدة بترتيب حدوثها
 // الحقيقي. بلا خبرة/نقاط نادي معجبين (مسار هدايا الحظ مستقل عن تلك الأنظمة بتصميمه الأصلي)
 async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results }) {
-    const { sender, receiver, receiverId, gift, tier, cleanRoomId } = prepared;
+    const { sender, receiver, receiverId, gift, tier, cleanRoomId, price } = prepared;
     if (sender.socketId && io) {
         io.to(sender.socketId).emit('balanceUpdate', { newBalance: sender.balance, newCoins: balanceAfter });
+    }
+    // 🛡️ طلب صريح (المالك — نقطة 5): هدايا الحظ تُحتسَب بالمقاعد/⚡ الغرفة/PK بنفس وزن هدية
+    // عادية بسعرها (totalCost = سعر الوحدة × عدد الوحدات المُعالَجة فعلياً فقط — لا qtyRequested،
+    // فلا يُحتسَب أكثر مما خُصم فعلياً) — كانت مُستثناة بالكامل من كل هذا سابقاً رغم أنها خصم
+    // حقيقي بنفس المعاملة الذرّية. أفضل مجهود (try/catch منفصل لكل أثر) كبقية الآثار الجانبية —
+    // لا يُسقِط شيء وصل العميل أصلاً بنجاح
+    if (cleanRoomId && results.length > 0) {
+        const totalCost = price * results.length;
+        try {
+            await applyGiftToActiveBattle(io, cleanRoomId, totalCost, sender, results.length, results.length);
+        } catch (battleError) {
+            console.error('[PK BATTLE] Failed to apply lucky gift score:', battleError);
+        }
+        try {
+            await applyGiftToRoomSupport(io, cleanRoomId, totalCost, sender);
+        } catch (supportError) {
+            console.error('[ROOM LEVEL] Failed to apply lucky gift support points:', supportError);
+        }
+        try {
+            await applyGiftToActiveSeatChallenge(io, cleanRoomId, receiverId, totalCost, sender);
+        } catch (challengeError) {
+            console.error('[SEAT CHALLENGE] Failed to apply lucky gift score:', challengeError);
+        }
+        if (io) {
+            const total = addRoomSupportTotal(cleanRoomId.toString(), receiverId, totalCost);
+            emitRoomSupportUpdated(io, cleanRoomId, receiverId, total);
+        }
     }
     if (!io) return;
     results.forEach(r => {

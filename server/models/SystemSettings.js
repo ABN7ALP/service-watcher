@@ -132,6 +132,11 @@ const systemSettingsSchema = new mongoose.Schema({
     poolMinBeans: { type: Number, default: 30000 },
     poolMinListeners: { type: Number, default: 2 },
 
+    // ✅ طلب صريح (عطل الكمية المالي ×66 — بند "تعريف الإنجاز"): قيم الكمية المسموحة بمحرّك
+    // الكومبو (شرائح الشيت ×1/×10/...) كانت ثابتة بالكود (COMBO_QUANTITIES بـgiftController.js)
+    // بلا أي ضابط إداري — قابلة للتعديل من لوحة الإدارة الآن (adminController.updateComboQuantities)
+    comboQuantities: { type: [Number], default: [1, 10, 66, 99, 188, 520, 1314] },
+
     // ✅ feat/lucky-gifts: جدول احتمالات/حدود كل فئة هدية محظوظة — كل الأرقام قابلة للتعديل من
     // لوحة الإدارة فقط (adminController.updateLuckyGiftTiers يفرض قاعدة التحقق أدناه قبل الحفظ،
     // راجع validateLuckyGiftTier). odds: مضاعف → نسبة احتمال (٪)، يجب أن يجمع 100 تماماً.
@@ -230,6 +235,24 @@ function validateLuckyGiftTier(tierKey, cfg) {
     return { rtp };
 }
 
+// ✅ طلب صريح: قائمة كمية صالحة لمحرّك الكومبو — أعداد صحيحة موجبة فريدة، لا تتجاوز 200 (سقف
+// taps بالطلب الواحد بـsocketService.js gift:combo)، و×1 دوماً ضمنها (أول قيمة افتراضية بالشيت)
+function validateComboQuantities(list) {
+    if (!Array.isArray(list) || list.length === 0) {
+        throw new Error('قائمة الكمية يجب أن تحتوي قيمة واحدة على الأقل');
+    }
+    const seen = new Set();
+    for (const raw of list) {
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 1 || n > 200) {
+            throw new Error(`قيمة كمية غير صالحة: ${raw} (يجب أن تكون عدداً صحيحاً بين 1 و200)`);
+        }
+        if (seen.has(n)) throw new Error(`قيمة كمية مكرَّرة: ${n}`);
+        seen.add(n);
+    }
+    if (!seen.has(1)) throw new Error('يجب أن تحتوي القائمة على ×1');
+}
+
 function validateLuckyGiftTiers(tiers) {
     if (!tiers) throw new Error('luckyGiftTiers مطلوبة');
     for (const key of ['normal', 'medium', 'premium']) {
@@ -256,3 +279,4 @@ systemSettingsSchema.statics.getSettings = async function () {
 module.exports = mongoose.model('SystemSettings', systemSettingsSchema);
 module.exports.validateLuckyGiftTiers = validateLuckyGiftTiers;
 module.exports.validateLuckyGiftTier = validateLuckyGiftTier;
+module.exports.validateComboQuantities = validateComboQuantities;

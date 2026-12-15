@@ -199,6 +199,15 @@
                     <h1><i class="fas fa-gifts"></i> إدارة الهدايا</h1>
                     <button class="btn btn-primary" id="addGiftBtn"><i class="fas fa-plus"></i> إضافة هدية</button>
                 </div>
+                <!-- ✅ عطل الكمية المالي ×66 (تعريف الإنجاز): قيم الكمية بشريط الكومبو (×1/×10/...)
+                     قابلة للتعديل من هنا بدل ثابت مكتوب بالكود -->
+                <div class="form-group" style="margin-bottom:16px;">
+                    <label>قيم الكمية بشريط إرسال الهدايا (مفصولة بفواصل، أعداد صحيحة 1-200، يجب أن تحتوي ×1)</label>
+                    <div style="display:flex;gap:8px;">
+                        <input type="text" class="form-control" id="giftComboQuantitiesInput" placeholder="1,10,66,99,188,520,1314">
+                        <button class="btn btn-primary" id="saveGiftComboQuantitiesBtn">حفظ</button>
+                    </div>
+                </div>
                 <div id="giftsGridContainer" class="stats-grid"></div>
             </div>
 

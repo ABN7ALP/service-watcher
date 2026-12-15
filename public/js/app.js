@@ -17237,9 +17237,10 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                     sel = tab === 'custom' ? (getMyCustomTiles().find(g => !g.pending) || null)
                         : tab === 'lucky' ? (luckyGiftTiles[0] || null)
                         : (list[0] || null);
-                    // ✅ طلب صريح: التبديل لتبويب ملحمية/أسطورية يُعيد الكمية لـ×1. هدايا الحظ
-                    // (مراجعة PR #193) دوماً ×1 — كل ضغطة سحبة مستقلة، لا كمية مجمَّعة
-                    if (tab === 'epic' || tab === 'legendary' || tab === 'fanclub' || tab === 'lucky' || (sel && sel.lucky && sel.lucky.tier)) qty = rules.quantities[0] || 1;
+                    // ✅ طلب صريح: التبديل لتبويب ملحمية/أسطورية يُعيد الكمية لـ×1. هدايا الحظ (تبويب
+                    // "🍀 حظ" أو أي هدية حظ مُحدَّدة) تحتفظ بالكمية المختارة — شرائح الكمية تعمل
+                    // بها أيضاً الآن (راجع renderQty/startLuckyComboSession)
+                    if (tab === 'epic' || tab === 'legendary' || tab === 'fanclub') qty = rules.quantities[0] || 1;
                     renderTabs();
                     renderGrid();
                     renderQty();
@@ -17334,10 +17335,10 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                         b.innerHTML = gsheetCellInner(g, cat);
                         b.setAttribute('aria-pressed', String(!!sel && sel.id === g.id));
                         // ✅ طلب صريح (مراجعة المالك): هدية الحظ تُختار من أي تبويب تظهر فيه فعلياً
-                        // (لا تبويب "🍀 حظ" حصراً) — تثبيت الكمية ×1 يتبع نفس القاعدة هنا أيضاً
+                        // (لا تبويب "🍀 حظ" حصراً) — الكمية المختارة سابقاً تبقى كما هي (شرائح
+                        // الكمية تعمل بهدايا الحظ أيضاً الآن)
                         b.addEventListener('click', () => {
                             sel = g;
-                            if (g.lucky && g.lucky.tier) qty = rules.quantities[0] || 1;
                             renderGrid(); renderQty(); renderWealth(); renderLuckyBanner();
                         });
                     }
@@ -17358,10 +17359,11 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
 
         function renderQty() {
             const qbtn = document.getElementById('gsheet-qbtn');
-            // 🛡️ مراجعة PR #193: هدايا الحظ دوماً ×1 — كل ضغطة سحبة مستقلة بالخادم، لا تراكم كمية
+            // ✅ طلب صريح: شرائح الكمية تعمل بهدايا الحظ أيضاً الآن (نفس الشيت) — ضغطة واحدة
+            // بـqty مختارة = qty سحبة RNG مستقلة دفعة واحدة (راجع tapOnce بـstartLuckyComboSession)
             if (qbtn) {
                 qbtn.textContent = `×${qty.toLocaleString('en-US')} ▾`;
-                qbtn.disabled = tab === 'lucky' || !!(sel && sel.lucky && sel.lucky.tier);
+                qbtn.disabled = false;
             }
             const menu = document.getElementById('gsheet-qmenu');
             if (!menu) return;
@@ -17437,12 +17439,20 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
         // الشيت، جلسة الكومبو الحيّة (راجع startGiftComboSession بالمرحلة 3) تُسجِّل نفسها
         // كمُفوَّض (comboFxDelegate) لتستقبل كل ack لاحق بنفسها — قبل ذلك (الضغطة الأولى فقط
         // داخل الشيت) تُعالَج هنا مباشرة كالسابق تماماً
-        let comboQuantityOverride = null; // ✅ null = استخدم qty المختارة بالشيت (الضغطة الأولى فقط)، 1 لكل ما بعدها
+        // 🐛 إصلاح جذري (المبلغ المالي): quantity المُرسَلة للسيرفر ثابتة = qty المختارة بالشيت طوال
+        // الجلسة بأكملها — لا "تصفير" مؤقت كان يُستبدَل بـ1 فور الضغطة الأولى (قبل أن يُرسَل
+        // الفلاش الفعلي أصلاً، لأن الفلاش مؤجَّل 250ms بينما الاستبدال كان يحدث فوراً بنفس الدورة)،
+        // فكانت كل دفعة — حتى الأولى — تصل السيرفر بـquantity=1 رغم اختيار ×66 مثلاً: يُخصَم
+        // المُرسِل محلياً (تفاؤلياً) على أساس ×66 لكن السيرفر يُسجِّل وحدة واحدة فقط فعلياً — بالضبط
+        // عطل "يصل المستلم وحدة واحدة فقط رغم أن الدردشة تقول 66". الآن: كل ضغطة (الأولى
+        // والمتكررة بالتثبيت المطوّل والضغطات اليدوية اللاحقة — راجع fireTap بـstartGiftComboSession)
+        // ترسل نفس qty دوماً؛ السيرفر يضرب quantity×taps فتبقى كل الأرقام (الخصم/السجل/الدردشة/
+        // الشارة/العدّادات) مطابقة لبعضها دوماً — مصدر حقيقة واحد
         let comboFxDelegate = null;
         const comboSender = createComboSender({
             buildPayload: () => ({
                 giftId: sel?.id,
-                quantity: comboQuantityOverride ?? qty,
+                quantity: qty,
                 recipientIds: getRecipients(),
                 roomId: roomId === 'main' ? undefined : roomId
             }),
@@ -17483,15 +17493,16 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             }
             const receiverId = recipients[0];
             const price = sel.discountedPrice || sel.price;
+            const firstTapCost = price * qty;
             const localUser = JSON.parse(localStorage.getItem('user')) || {};
-            if (price > (localUser.coins || 0)) {
-                openGiftLowBalanceSheet(price - (localUser.coins || 0));
+            if (firstTapCost > (localUser.coins || 0)) {
+                openGiftLowBalanceSheet(firstTapCost - (localUser.coins || 0));
                 return;
             }
             hideRoomGiftModal();
             startLuckyComboSession({
                 gift: sel, unitPrice: price, receiverId,
-                roomId, rules
+                initialUnits: qty, roomId, rules
             });
         }
 
@@ -17517,7 +17528,6 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             startGiftComboSession({
                 comboSender,
                 setFxDelegate: (delegate) => { comboFxDelegate = delegate; },
-                setQuantityOverride: (v) => { comboQuantityOverride = v; },
                 gift: sel,
                 unitPrice,
                 initialUnits: qty,
@@ -18190,7 +18200,7 @@ function startGiftComboSession(ctx) {
     activeGiftComboSession?.forceEnd();
     gfxResetComboAggregate(); // ✅ بند 4: جلسة جديدة = تجميع خبرة/ارتقاء جديد، بلا بقايا من جلسة سابقة
 
-    const { comboSender, setFxDelegate, setQuantityOverride, gift, unitPrice, initialUnits, recipientUsers, roomId, rules } = ctx;
+    const { comboSender, setFxDelegate, gift, unitPrice, initialUnits, recipientUsers, roomId, rules } = ctx;
     const comboWindowMs = (rules && rules.comboWindowMs) || 3000;
     const reduced = gfxPrefersReducedMotion();
     const myUser = JSON.parse(localStorage.getItem('user')) || {};
@@ -18502,7 +18512,7 @@ function startGiftComboSession(ctx) {
             if (!holding) return;
             const t = (performance.now() - holdStart) / 2000;
             const rate = 5 + 15 * Math.min(1, t * t); // ✅ طلب صريح: تسارع من 5 إلى 20 ضغطة/ثانية خلال ثانيتين
-            fireTap(1);
+            fireTap(initialUnits);
             holdTimer = setTimeout(loop, 1000 / rate);
         };
         holdTimer = setTimeout(loop, 280);
@@ -18522,7 +18532,7 @@ function startGiftComboSession(ctx) {
         cbtn.classList.add('gfx-press');
         activePointerId = e.pointerId;
         try { cbtn.setPointerCapture(e.pointerId); } catch (_) { /* متصفحات قديمة — نتابع بأمان */ }
-        fireTap(1);
+        fireTap(initialUnits);
         startHold();
         releaseCleanup?.();
         const onDocRelease = (ev) => { if (ev.pointerId !== activePointerId) return; stopHold(); };
@@ -18592,9 +18602,13 @@ function startGiftComboSession(ctx) {
     // الوحيد بلا أي ازدواج محتمل ولا فارق توقيت/تخطيط بين ما يراه هو وما يراه البقية — هذا بالضبط
     // ما تسبَّب سابقاً بظهور فيديو الهدية خلف المقاعد على جهاز المُرسِل تحديداً (مراجعة PR #160)
 
-    // ---------- بدء الجلسة بالضغطة الأولى (الكمية الكاملة المختارة بالشيت) ----------
+    // ---------- بدء الجلسة بالضغطة الأولى ----------
+    // 🐛 إصلاح جذري (المبلغ المالي — ×66 كان يصل وحدة واحدة فقط): كل ضغطة بهذي الجلسة (الأولى
+    // والمتكررة بالتثبيت المطوّل والضغطات اليدوية اللاحقة) ترسل qty نفسها المختارة بالشيت دوماً
+    // — لا "تصفير" الكمية لـ×1 بعد الضغطة الأولى كالسابق. buildPayload أعلاه يرسل quantity
+    // ثابتة طوال الجلسة (qty)، والسيرفر يضرب quantity×taps — فلا مجال لتضارب بين ما يُخصَم
+    // فعلياً وما يُعرَض بالدردشة/الشارة/العدّادات؛ قيمة واحدة فقط تتدفّق من الشيت حتى الخادم
     fireTap(initialUnits);
-    setQuantityOverride(1); // ✅ كل الضغطات اللاحقة بهذي الجلسة ×1 فقط — لا تكرار الكمية المختارة
 
     // ---------- الإنهاء ----------
     function endSession() {
@@ -18635,7 +18649,10 @@ function startGiftComboSession(ctx) {
 // النتائج تصل مُجمَّعة بمصفوفة results بترتيب حدوثها الحقيقي وتُشغَّل بالترتيب (showBatchResultEffect)
 function startLuckyComboSession(ctx) {
     activeGiftComboSession?.forceEnd();
-    const { gift, unitPrice, receiverId, roomId, rules } = ctx;
+    const { gift, unitPrice, receiverId, roomId, rules, initialUnits } = ctx;
+    // ✅ طلب صريح: شرائح الكمية (نفس الشيت) تعمل بهدايا الحظ أيضاً الآن — كل ضغطة تسحب qty
+    // سحبة مستقلة دفعة واحدة (راجع tapOnce أدناه)، لا وحدة واحدة ثابتة كالسابق
+    const qty = Math.max(1, parseInt(initialUnits) || 1);
     const comboWindowMs = (rules && rules.comboWindowMs) || 3000;
 
     let ended = false, holding = false, holdTimer = null;
@@ -18710,25 +18727,29 @@ function startLuckyComboSession(ctx) {
         }
     });
 
+    // ✅ طلب صريح: ضغطة واحدة بكمية qty مختارة = qty سحبة RNG مستقلة دفعة واحدة — لا مفهوم
+    // "كمية" على السيرفر لهدايا الحظ أصلاً (راجع تعليق prepareLuckyComboSend)، فكل سحبة
+    // تُرسَل كوحدة taps منفصلة بنفس الدفعة الشبكية (comboSender.tap مرة لكل سحبة)
     function tapOnce() {
         if (ended || insufficientPause) return;
+        const totalCost = unitPrice * qty;
         const localUser = JSON.parse(localStorage.getItem('user')) || {};
-        if (unitPrice > (localUser.coins || 0)) {
+        if (totalCost > (localUser.coins || 0)) {
             stopHold();
             insufficientPause = true;
-            openGiftLowBalanceSheet(Math.max(0, unitPrice - (localUser.coins || 0)), () => {
+            openGiftLowBalanceSheet(Math.max(0, totalCost - (localUser.coins || 0)), () => {
                 insufficientPause = false;
                 comboTimer = performance.now();
             });
             return;
         }
-        // ✅ تحديث متفائل فوري بسعر الوحدة فقط (طلب صريح — بند 1: "عدّاد، أنيميشن، رصيد متفائل
-        // فوراً") — أي ربح يصل لاحقاً مع ack الدفعة فيُصحِّح الرصيد تلقائياً (onBalance أعلاه)
-        localUser.coins -= unitPrice;
+        // ✅ تحديث متفائل فوري (طلب صريح — بند 1: "عدّاد، أنيميشن، رصيد متفائل فوراً") — أي ربح
+        // يصل لاحقاً مع ack الدفعة فيُصحِّح الرصيد تلقائياً (onBalance أعلاه)
+        localUser.coins -= totalCost;
         localStorage.setItem('user', JSON.stringify(localUser));
         setHeaderCoinsSilent(localUser.coins);
-        comboSender.tap(unitPrice);
-        count += 1;
+        for (let i = 0; i < qty; i++) comboSender.tap(unitPrice);
+        count += qty;
         if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
         comboTimer = performance.now();
     }

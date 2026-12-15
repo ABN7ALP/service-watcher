@@ -51,6 +51,12 @@ function mockRes() {
 // =====================================================
 describe('reserveGiftCombo — هدية مخصّصة (CustomGift fallback)', () => {
     afterEach(() => jest.restoreAllMocks());
+    // ✅ عطل الكمية المالي ×66: prepareGiftComboSend تقرأ الآن SystemSettings.comboQuantities
+    // (قابلة للتعديل من لوحة الإدارة) بدل الثابت المكتوب بالكود مباشرة — محاكاة هنا تمنع أي
+    // اتصال حقيقي بقاعدة البيانات (jest.useFakeTimers() أعلى الملف يجعل أي وعد حقيقي معلّقاً للأبد)
+    beforeEach(() => {
+        jest.spyOn(SystemSettings, 'getSettings').mockResolvedValue({ comboQuantities: [1, 10, 66, 99, 188, 520, 1314] });
+    });
 
     test('هدية مخصّصة معتمدة (approved) يملكها المُرسِل: تُرسَل بسعر sendPrice المُجمَّد بالوثيقة', async () => {
         const sender = {

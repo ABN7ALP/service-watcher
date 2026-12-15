@@ -1107,8 +1107,33 @@ class AdminDashboard {
     }
 
     // ================= Gifts =================
+    // ✅ عطل الكمية المالي ×66 (تعريف الإنجاز): قائمة كمية شريط الكومبو — SystemSettings.comboQuantities
+    async loadGiftComboQuantities() {
+        try {
+            const data = await this.api('GET', '/settings');
+            const input = document.getElementById('giftComboQuantitiesInput');
+            if (input) input.value = (data.settings.comboQuantities || []).join(',');
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+    async saveGiftComboQuantities() {
+        const input = document.getElementById('giftComboQuantitiesInput');
+        if (!input) return;
+        const quantities = input.value.split(',').map(s => s.trim()).filter(Boolean).map(Number);
+        try {
+            await this.api('POST', '/gift/combo-quantities', { quantities });
+            this.showToast('تم تحديث قائمة الكمية بنجاح', 'success');
+            this.loadGiftComboQuantities();
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+
     async loadGifts() {
         try {
+            const saveQtyBtn = document.getElementById('saveGiftComboQuantitiesBtn');
+            if (saveQtyBtn && !saveQtyBtn.dataset.wired) {
+                saveQtyBtn.dataset.wired = '1';
+                saveQtyBtn.addEventListener('click', () => this.saveGiftComboQuantities());
+            }
+            this.loadGiftComboQuantities();
             const data = await this.api('GET', '/gifts');
             const c = document.getElementById('giftsGridContainer');
             if (!data.gifts || !data.gifts.length) { c.innerHTML = '<div class="empty-state"><i class="fas fa-gift fa-2x"></i><p>لا توجد هدايا بعد</p></div>'; return; }
