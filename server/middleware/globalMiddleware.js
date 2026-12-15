@@ -187,6 +187,10 @@ const setupMiddleware = (app) => {
                 // ✅ الاتصال (fetch/XHR/WebSocket) يقتصر على نفس الموقع فقط — يكفي لاتصال Socket.IO
                 // لأن العميل يتصل بنفس أصل الخادم (io() بدون رابط خارجي)، لا بـ cdn.socket.io
                 "connect-src": ["'self'"],
+                // 🛡️ إصلاح (مراجعة PR #199، بند 4): canvas-confetti (public/index.html) يُنشئ
+                // Web Worker من blob: داخلياً (new Worker(URL.createObjectURL(...))) — بلا هذا
+                // التوجيه، worker-src يسقط افتراضياً على script-src (لا blob: فيه)، فيُحظر الـworker
+                "worker-src": ["'self'", "blob:"],
             },
         },
     }));

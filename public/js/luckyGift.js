@@ -11,10 +11,58 @@
     function isMuted() { return localStorage.getItem(MUTE_KEY) === '1'; }
     function setMuted(v) { localStorage.setItem(MUTE_KEY, v ? '1' : '0'); }
 
-    // ✅ WebAudio بحت — لا ملف صوتي، يُصنَّع عند الطلب فقط من داخل بادرة مستخدم حقيقية (نقرة
-    // زر الإرسال)، يحترم الكتم. نغمة تتدرّج حدّتها/مدّتها مع حجم الربح (المضاعف المدفوع فعلياً)
+    // ✅ طلب صريح (المالك — بند 4): استُبدل البيب القديم (نغمات triangle متدرّجة) بصوت
+    // "قعقعة كوينز معدنية" حقيقي — WebAudio بحت، لا ملف صوتي. كل "قعقعة" واحدة = 4 جزئيات sine
+    // غير توافقية (نسبة 1 / 2.76 / 5.4 / 8.9 من تردد أساس عشوائي قليلاً لكل قعقعة — يمنع
+    // رتابة تكرار نفس الصوت بالضبط) + نقرة ضوضاء بيضاء قصيرة مُمرَّرة بفلتر تمرير عالٍ (الطقّة
+    // المعدنية الحادة لحظة الاصطدام) + fade أُسّي ~0.35 ثانية. ربح صغير = 4 قعقعات، ×10 فأعلى
+    // = ~14 قعقعة متتالية (cascade بفاصل عشوائي بسيط بين كل قعقعة والتالية)
     let sharedAudioCtx = null;
-    function playLuckySound(paidMultiplier) {
+    let noiseBufferCache = null;
+    function getNoiseBuffer(ctx) {
+        if (noiseBufferCache) return noiseBufferCache;
+        const length = Math.ceil(ctx.sampleRate * 0.05); // 50ms يكفي لنقرة قصيرة
+        const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+        noiseBufferCache = buffer;
+        return buffer;
+    }
+    // قعقعة معدنية واحدة عند t0 — جزئيات sine غير توافقية + طقّة ضوضاء مُمرَّرة بفلتر تمرير عالٍ
+    function playOneClink(ctx, t0, baseFreq) {
+        const DECAY = 0.35;
+        const PARTIAL_RATIOS = [1, 2.76, 5.4, 8.9];
+        const masterGain = ctx.createGain();
+        masterGain.gain.setValueAtTime(0.0001, t0);
+        masterGain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.006);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, t0 + DECAY);
+        masterGain.connect(ctx.destination);
+
+        PARTIAL_RATIOS.forEach((ratio, i) => {
+            const osc = ctx.createOscillator();
+            const partialGain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = baseFreq * ratio;
+            // ✅ الجزئيات الأعلى تخبو أسرع — نفس سلوك معدن حقيقي (طاقة عالية التردد تتبدد أسرع)
+            partialGain.gain.value = 1 / (i + 1);
+            osc.connect(partialGain).connect(masterGain);
+            osc.start(t0);
+            osc.stop(t0 + DECAY);
+        });
+
+        const noise = ctx.createBufferSource();
+        noise.buffer = getNoiseBuffer(ctx);
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = 4000;
+        const noiseGain = ctx.createGain();
+        noiseGain.gain.setValueAtTime(0.25, t0);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.04);
+        noise.connect(highpass).connect(noiseGain).connect(ctx.destination);
+        noise.start(t0);
+        noise.stop(t0 + 0.05);
+    }
+    function playCoinClinks(clinkCount) {
         if (isMuted()) return;
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -23,25 +71,19 @@
             const ctx = sharedAudioCtx;
             if (ctx.state === 'suspended') ctx.resume();
             const now = ctx.currentTime;
-            const tiers = paidMultiplier >= 500 ? [660, 880, 1100, 1320]
-                : paidMultiplier >= 50 ? [523, 659, 784]
-                : paidMultiplier >= 10 ? [440, 554]
-                : paidMultiplier >= 1 ? [392]
-                : [220];
-            tiers.forEach((freq, i) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'triangle';
-                osc.frequency.value = freq;
-                const t0 = now + i * 0.09;
-                gain.gain.setValueAtTime(0.0001, t0);
-                gain.gain.exponentialRampToValueAtTime(0.18, t0 + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
-                osc.connect(gain).connect(ctx.destination);
-                osc.start(t0);
-                osc.stop(t0 + 0.4);
-            });
+            for (let i = 0; i < clinkCount; i++) {
+                // ✅ تواتر أساس عشوائي قليلاً + فاصل زمني متذبذب بسيط بين كل قعقعة والتالية —
+                // كومة كوينز حقيقية تتساقط بلا إيقاع آلي رتيب
+                const baseFreq = 1800 + Math.random() * 600;
+                const t0 = now + i * (0.045 + Math.random() * 0.03);
+                playOneClink(ctx, t0, baseFreq);
+            }
         } catch (e) { /* أي فشل بالصوت لا يجب أن يُسقِط تجربة الإرسال إطلاقاً */ }
+    }
+    // ✅ غلاف يحافظ على نفس توقيع الاستدعاء القديم (paidMultiplier) بكل مواقع الاستخدام —
+    // 4 قعقعات لربح صغير، ~14 متتالية لـ×10 فأعلى (طلب صريح بالحرف)
+    function playLuckySound(paidMultiplier) {
+        playCoinClinks(paidMultiplier >= 10 ? 14 : 4);
     }
 
     function escapeHtml(s) {
@@ -98,10 +140,10 @@
             const res = await fetch(`/api/gifts/lucky/rules/${encodeURIComponent(tier)}`, { headers: { Authorization: `Bearer ${token}` } });
             const json = await res.json();
             if (!res.ok || json.status !== 'success') throw new Error(json.message || 'فشل التحميل');
-            const { odds, perWinCap, dailyWinCap, hostPct } = json.data;
+            const { odds, perWinCap, hostPct } = json.data;
             wrap.querySelector('.lucky-gift-rules-body').innerHTML = `
                 <p>كل إرسال: ${Math.round(hostPct * 100)}٪ ألماس للمضيف دائماً، ولك فرصة ربح كوينز بالمضاعفات التالية.
-                أقصى ربح في المرة ${perWinCap.toLocaleString('en-US')}، وفي اليوم ${dailyWinCap.toLocaleString('en-US')}.
+                أقصى ربح في المرة ${perWinCap.toLocaleString('en-US')}.
                 الكوينز الرابحة تُصرف هدايا ولا تُسحب نقداً.</p>
                 <table class="lucky-gift-rules-table"><tbody>
                     ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td>${o.probability}٪</td></tr>`).join('')}
@@ -319,6 +361,6 @@
 
     window.LuckyGiftUI = {
         bannerHTML, wireBannerControls, openRulesSheet, showResultEffect, showBatchResultEffect,
-        appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound, flyCoinsToTarget
+        appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound, playCoinClinks, flyCoinsToTarget
     };
 })();

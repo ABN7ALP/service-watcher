@@ -142,4 +142,7 @@ router.get('/lucky-gift/overview', adminController.getLuckyGiftOverview);
 router.post('/lucky-gift/tiers', adminController.updateLuckyGiftTiers);
 router.post('/lucky-gift/pool/:tier/seed', adminController.seedLuckyGiftPool);
 
+// ✅ عطل الكمية المالي ×66 — قائمة كمية محرّك الكومبو قابلة للتعديل من لوحة الإدارة
+router.post('/gift/combo-quantities', adminController.updateComboQuantities);
+
 module.exports = router;

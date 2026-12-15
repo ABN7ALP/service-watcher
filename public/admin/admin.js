@@ -1107,8 +1107,33 @@ class AdminDashboard {
     }
 
     // ================= Gifts =================
+    // ✅ عطل الكمية المالي ×66 (تعريف الإنجاز): قائمة كمية شريط الكومبو — SystemSettings.comboQuantities
+    async loadGiftComboQuantities() {
+        try {
+            const data = await this.api('GET', '/settings');
+            const input = document.getElementById('giftComboQuantitiesInput');
+            if (input) input.value = (data.settings.comboQuantities || []).join(',');
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+    async saveGiftComboQuantities() {
+        const input = document.getElementById('giftComboQuantitiesInput');
+        if (!input) return;
+        const quantities = input.value.split(',').map(s => s.trim()).filter(Boolean).map(Number);
+        try {
+            await this.api('POST', '/gift/combo-quantities', { quantities });
+            this.showToast('تم تحديث قائمة الكمية بنجاح', 'success');
+            this.loadGiftComboQuantities();
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+
     async loadGifts() {
         try {
+            const saveQtyBtn = document.getElementById('saveGiftComboQuantitiesBtn');
+            if (saveQtyBtn && !saveQtyBtn.dataset.wired) {
+                saveQtyBtn.dataset.wired = '1';
+                saveQtyBtn.addEventListener('click', () => this.saveGiftComboQuantities());
+            }
+            this.loadGiftComboQuantities();
             const data = await this.api('GET', '/gifts');
             const c = document.getElementById('giftsGridContainer');
             if (!data.gifts || !data.gifts.length) { c.innerHTML = '<div class="empty-state"><i class="fas fa-gift fa-2x"></i><p>لا توجد هدايا بعد</p></div>'; return; }
@@ -1309,7 +1334,6 @@ class AdminDashboard {
                 <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${(cfg.roomPct * 100).toFixed(3)}" step="any" min="0"></div>
                 <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${(cfg.poolPct * 100).toFixed(3)}" step="any" min="0"></div>
                 <div class="form-group"><label>أقصى ربح للمرة (perWinCap)</label><input type="number" class="form-control" data-per-win-cap value="${cfg.perWinCap}" min="1"></div>
-                <div class="form-group"><label>أقصى ربح باليوم (dailyWinCap)</label><input type="number" class="form-control" data-daily-win-cap value="${cfg.dailyWinCap}" min="1"></div>
             </div>
             <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
             <div style="display:flex;align-items:center;gap:10px;border-top:1px solid #2a2f45;padding-top:10px;flex-wrap:wrap;">
@@ -1372,8 +1396,7 @@ class AdminDashboard {
             hostPct: (parseFloat(card.querySelector('[data-host-pct]').value) || 0) / 100,
             roomPct: (parseFloat(card.querySelector('[data-room-pct]').value) || 0) / 100,
             poolPct: (parseFloat(card.querySelector('[data-pool-pct]').value) || 0) / 100,
-            perWinCap: parseInt(card.querySelector('[data-per-win-cap]').value) || 0,
-            dailyWinCap: parseInt(card.querySelector('[data-daily-win-cap]').value) || 0
+            perWinCap: parseInt(card.querySelector('[data-per-win-cap]').value) || 0
         };
     }
 

@@ -15,7 +15,7 @@ function baseTier(overrides = {}) {
             { multiplier: 50, probability: 0.05 },
             { multiplier: 100, probability: 0.008 }
         ],
-        hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000, dailyWinCap: 20000,
+        hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000,
         ...overrides
     };
 }
@@ -53,9 +53,12 @@ describe('validateLuckyGiftTier', () => {
         expect(() => validateLuckyGiftTier('normal', tier)).toThrow();
     });
 
-    test('perWinCap أكبر من dailyWinCap: تركيبة غير منطقية تُرفَض', () => {
-        const tier = baseTier({ perWinCap: 50000, dailyWinCap: 20000 });
-        expect(() => validateLuckyGiftTier('normal', tier)).toThrow(/dailyWinCap/);
+    // 🛡️ مراجعة المالك (PR #199): dailyWinCap أُزيل كلياً من المسار المالي (كان يُصفِّر ربحاً
+    // حقيقياً مسحوباً بصمت بعد استهلاك سقف يومي وهمي بينما السحبات تستمر مدفوعة بالكامل) —
+    // perWinCap وحده يبقى، فلا قيمة منطقية "غير متوافقة" معه بعد الآن تستحق رفضاً خاصاً
+    test('perWinCap غير موجب: يُرفَض', () => {
+        const tier = baseTier({ perWinCap: 0 });
+        expect(() => validateLuckyGiftTier('normal', tier)).toThrow(/perWinCap/);
     });
 
     test('فئة مفقودة كلياً من الثلاثي: تُرفَض', () => {

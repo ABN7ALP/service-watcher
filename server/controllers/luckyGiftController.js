@@ -33,7 +33,6 @@ exports.getLuckyGiftRules = async (req, res) => {
                 tier,
                 odds: cfg.odds,
                 perWinCap: cfg.perWinCap,
-                dailyWinCap: cfg.dailyWinCap,
                 hostPct: cfg.hostPct
             }
         });

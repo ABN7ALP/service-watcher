@@ -4,7 +4,6 @@
 // (صندوق الفئة + السقف اليومي) عبر mock خفيف على النماذج (لا قاعدة بيانات حقيقية)
 const { drawMultiplier, downgradeToAffordable, drawAndReserveWin } = require('../luckyGiftEngine');
 const LuckyGiftPool = require('../../models/LuckyGiftPool');
-const LuckyGiftDailyCap = require('../../models/LuckyGiftDailyCap');
 
 const MEDIUM_ODDS = [
     { multiplier: 0, probability: 57.563 },
@@ -56,7 +55,12 @@ describe('downgradeToAffordable — أكبر مضاعف يحتمله الصند�
     });
 });
 
-describe('drawAndReserveWin — حجز ذرّي من صندوق الفئة + السقف اليومي معاً', () => {
+// 🛡️ مراجعة المالك (PR #199، بند 1 — BLOCKER): dailyWinCap أُزيل كلياً من مسار الدفع —
+// كان يُصفِّر ربحاً حقيقياً مسحوباً بصمت بعد استهلاك سقف يومي وهمي بينما السحبات تستمر
+// مدفوعة بالكامل (937,200 مُنفَق مقابل 20,000 فقط مكسوب عبر 9,372 سحبة فعلية). القيدان
+// الباقيان الوحيدان على أي ربح مسحوب هما perWinCap (سقف المرة الواحدة) ورصيد الصندوق
+// الفعلي — كلاهما يخصّ نفس السحبة التي يُقيَّمان عليها، لا سحبات مستقبلية غير متعلقة بها.
+describe('drawAndReserveWin — حجز ذرّي من صندوق الفئة فقط (dailyWinCap أُزيل، راجع التعليق أعلاه)', () => {
     afterEach(() => jest.restoreAllMocks());
 
     function chainable(value) {
@@ -67,44 +71,38 @@ describe('drawAndReserveWin — حجز ذرّي من صندوق الفئة + ا�
 
     test('ربح يتجاوز رصيد الصندوق المتاح: يُخفَّض ليطابق الصندوق فقط، ويُخصَم الصندوق بمقدار الربح المدفوع فعلاً', async () => {
         jest.spyOn(LuckyGiftPool, 'getOrCreate').mockResolvedValue({ tier: 'medium', poolBalance: 15 });
-        jest.spyOn(LuckyGiftDailyCap, 'todayKey').mockReturnValue('2026-01-01');
-        jest.spyOn(LuckyGiftDailyCap, 'getOrCreate').mockResolvedValue({ totalWin: 0 });
         const poolUpdateSpy = jest.spyOn(LuckyGiftPool, 'findOneAndUpdate').mockImplementation((filter) => {
             expect(filter.poolBalance.$gte).toBeLessThanOrEqual(15);
             return chainable({ tier: 'medium', poolBalance: 15 - filter.poolBalance.$gte });
         });
-        const capUpdateSpy = jest.spyOn(LuckyGiftDailyCap, 'findOneAndUpdate').mockImplementation(() => chainable({ totalWin: 10 }));
 
         // ✅ نفرض مضاعفاً كبيراً عبر stub على drawMultiplier غير ممكن مباشرة (دالة داخلية) —
         // نُثبِت السلوك إحصائياً بدل ذلك: نكرر السحب حتى نحصل على مضاعف يحتاج أكثر من 15
         let result;
         for (let i = 0; i < 2000 && !result; i++) {
-            const r = await drawAndReserveWin({ tier: 'medium', odds: MEDIUM_ODDS, price: 10, perWinCap: 100000, dailyWinCap: 100000, userId: 'u1', session: {} });
+            const r = await drawAndReserveWin({ tier: 'medium', odds: MEDIUM_ODDS, price: 10, perWinCap: 100000, userId: 'u1', session: {} });
             if (r.drawnMultiplier * 10 > 15) result = r;
         }
         expect(result).toBeDefined();
         expect(result.winAmount).toBeLessThanOrEqual(15);
         expect(poolUpdateSpy).toHaveBeenCalled();
-        expect(capUpdateSpy).toHaveBeenCalled();
     });
 
-    test('السقف اليومي المتبقي أقل من perWinCap والصندوق: الربح يُخفَّض ليطابق السقف اليومي', async () => {
+    test('perWinCap أقل من المضاعف المسحوب والصندوق: الربح يُخفَّض ليطابق perWinCap فقط (الصندوق لا يتأثر بأكثر من ذلك)', async () => {
         jest.spyOn(LuckyGiftPool, 'getOrCreate').mockResolvedValue({ tier: 'medium', poolBalance: 100000 });
-        jest.spyOn(LuckyGiftDailyCap, 'todayKey').mockReturnValue('2026-01-01');
-        // سقف اليوم 20000، استُهلِك منه 19990 — الباقي 10 فقط
-        jest.spyOn(LuckyGiftDailyCap, 'getOrCreate').mockResolvedValue({ totalWin: 19990 });
-        jest.spyOn(LuckyGiftPool, 'findOneAndUpdate').mockImplementation(() => chainable({ poolBalance: 100000 }));
-        jest.spyOn(LuckyGiftDailyCap, 'findOneAndUpdate').mockImplementation((filter) => {
-            expect(filter.totalWin.$lte).toBeGreaterThanOrEqual(0);
-            return chainable({ totalWin: 20000 });
+        const poolUpdateSpy = jest.spyOn(LuckyGiftPool, 'findOneAndUpdate').mockImplementation((filter) => {
+            // perWinCap هو القيد الأضيق هنا (10)، فالخصم من الصندوق يجب ألا يتجاوزه أبداً
+            expect(filter.poolBalance.$gte).toBeLessThanOrEqual(10);
+            return chainable({ tier: 'medium', poolBalance: 100000 - filter.poolBalance.$gte });
         });
 
         let result;
         for (let i = 0; i < 2000 && !result; i++) {
-            const r = await drawAndReserveWin({ tier: 'medium', odds: MEDIUM_ODDS, price: 10, perWinCap: 100000, dailyWinCap: 20000, userId: 'u1', session: {} });
+            const r = await drawAndReserveWin({ tier: 'medium', odds: MEDIUM_ODDS, price: 10, perWinCap: 10, userId: 'u1', session: {} });
             if (r.drawnMultiplier * 10 > 10) result = r;
         }
         expect(result).toBeDefined();
         expect(result.winAmount).toBeLessThanOrEqual(10);
+        expect(poolUpdateSpy).toHaveBeenCalled();
     });
 });

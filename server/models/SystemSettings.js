@@ -132,12 +132,20 @@ const systemSettingsSchema = new mongoose.Schema({
     poolMinBeans: { type: Number, default: 30000 },
     poolMinListeners: { type: Number, default: 2 },
 
+    // ✅ طلب صريح (عطل الكمية المالي ×66 — بند "تعريف الإنجاز"): قيم الكمية المسموحة بمحرّك
+    // الكومبو (شرائح الشيت ×1/×10/...) كانت ثابتة بالكود (COMBO_QUANTITIES بـgiftController.js)
+    // بلا أي ضابط إداري — قابلة للتعديل من لوحة الإدارة الآن (adminController.updateComboQuantities)
+    comboQuantities: { type: [Number], default: [1, 10, 66, 99, 188, 520, 1314] },
+
     // ✅ feat/lucky-gifts: جدول احتمالات/حدود كل فئة هدية محظوظة — كل الأرقام قابلة للتعديل من
     // لوحة الإدارة فقط (adminController.updateLuckyGiftTiers يفرض قاعدة التحقق أدناه قبل الحفظ،
     // راجع validateLuckyGiftTier). odds: مضاعف → نسبة احتمال (٪)، يجب أن يجمع 100 تماماً.
     // hostPct: نسبة ثابتة للمضيف (ألماس) من كل إرسال. roomPct: نسبة الغرفة/الوكالة.
     // poolPct: نسبة صندوق الجوائز (يجب أن تتجاوز RTP المحسوبة من odds لتبقى مربحة للمنصة على
-    // المدى الطويل). perWinCap/dailyWinCap: كوينز، أقصى ربح بالمرة/باليوم لكل حساب لهذي الفئة
+    // المدى الطويل). perWinCap: كوينز، أقصى ربح بالمرة الواحدة لهذي الفئة.
+    // 🛡️ مراجعة المالك (PR #199): لا dailyWinCap بعد الآن — كان يُصفِّر أي ربح حقيقي مسحوب
+    // بصمت بعد استهلاك سقف يومي وهمي، بينما السحبات نفسها تستمر مدفوعة بالكامل (راجع
+    // luckyGiftEngine.js لتفصيل العطل وسبب إزالته)
     luckyGiftTiers: {
         type: new mongoose.Schema({
             normal: { type: mongoose.Schema.Types.Mixed, required: true },
@@ -155,7 +163,7 @@ const systemSettingsSchema = new mongoose.Schema({
                     { multiplier: 50, probability: 0.05 },
                     { multiplier: 100, probability: 0.008 }
                 ],
-                hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000, dailyWinCap: 20000
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000
             },
             medium: {
                 odds: [
@@ -168,7 +176,7 @@ const systemSettingsSchema = new mongoose.Schema({
                     { multiplier: 100, probability: 0.005 },
                     { multiplier: 500, probability: 0.002 }
                 ],
-                hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000, dailyWinCap: 20000
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000
             },
             premium: {
                 odds: [
@@ -182,7 +190,7 @@ const systemSettingsSchema = new mongoose.Schema({
                     { multiplier: 500, probability: 0.0015 },
                     { multiplier: 1000, probability: 0.00025 }
                 ],
-                hostPct: 0.10, roomPct: 0.02, poolPct: 0.86, perWinCap: 10000, dailyWinCap: 20000
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.86, perWinCap: 10000
             }
         })
     },
@@ -220,14 +228,33 @@ function validateLuckyGiftTier(tierKey, cfg) {
     if (hostPct + rtp * 0.70 > 0.80) {
         throw new Error(`فئة "${tierKey}": hostPct + RTP×0.70 (${((hostPct + rtp * 0.70) * 100).toFixed(2)}٪) يجب ألا يتجاوز 80٪`);
     }
-    const perWinCap = Number(cfg.perWinCap), dailyWinCap = Number(cfg.dailyWinCap);
-    if (!Number.isFinite(perWinCap) || perWinCap <= 0 || !Number.isFinite(dailyWinCap) || dailyWinCap <= 0) {
-        throw new Error(`فئة "${tierKey}": perWinCap/dailyWinCap يجب أن تكونا أرقاماً موجبة`);
-    }
-    if (perWinCap > dailyWinCap) {
-        throw new Error(`فئة "${tierKey}": perWinCap لا يمكن أن يتجاوز dailyWinCap`);
+    const perWinCap = Number(cfg.perWinCap);
+    if (!Number.isFinite(perWinCap) || perWinCap <= 0) {
+        throw new Error(`فئة "${tierKey}": perWinCap يجب أن يكون رقماً موجباً`);
     }
     return { rtp };
+}
+
+// 🛡️ إصلاح (مراجعة المالك — PR #199، بند 5): الحد الأقصى هنا كان مضبوطاً خطأً على 200 —
+// خلط بين "الكمية لكل ضغطة" (هذا الحقل) و"سقف الضغطات بكل طلب شبكة واحد" (GFX_COMBO_MAX_TAPS_PER_BATCH
+// بـapp.js، قيمة مختلفة تماماً: الخادم يُقسِّم أي كمية كبيرة إلى دفعات ≤200 وحدة بكل طلب تلقائياً،
+// فلا علاقة لها بالحد الأعلى لقيمة الشريحة الواحدة). القائمة المحفوظة فعلاً (520، 1314) كانت
+// بالفعل تتجاوز 200 قبل هذا الإصلاح — السقف الآن 1314 (أعلى قيمة مُستخدَمة فعلياً بالشيت الحالي)
+function validateComboQuantities(list) {
+    if (!Array.isArray(list) || list.length === 0) {
+        throw new Error('قائمة الكمية يجب أن تحتوي قيمة واحدة على الأقل');
+    }
+    const MAX_QTY_PER_TAP = 1314;
+    const seen = new Set();
+    for (const raw of list) {
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 1 || n > MAX_QTY_PER_TAP) {
+            throw new Error(`قيمة كمية غير صالحة: ${raw} (يجب أن تكون عدداً صحيحاً بين 1 و${MAX_QTY_PER_TAP})`);
+        }
+        if (seen.has(n)) throw new Error(`قيمة كمية مكرَّرة: ${n}`);
+        seen.add(n);
+    }
+    if (!seen.has(1)) throw new Error('يجب أن تحتوي القائمة على ×1');
 }
 
 function validateLuckyGiftTiers(tiers) {
@@ -256,3 +283,4 @@ systemSettingsSchema.statics.getSettings = async function () {
 module.exports = mongoose.model('SystemSettings', systemSettingsSchema);
 module.exports.validateLuckyGiftTiers = validateLuckyGiftTiers;
 module.exports.validateLuckyGiftTier = validateLuckyGiftTier;
+module.exports.validateComboQuantities = validateComboQuantities;

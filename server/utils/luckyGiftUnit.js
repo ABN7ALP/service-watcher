@@ -28,7 +28,7 @@ async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, cfg, pr
 
     const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(senderId, price, session);
     const drawResult = await drawAndReserveWin({
-        tier, odds: cfg.odds, price, perWinCap: cfg.perWinCap, dailyWinCap: cfg.dailyWinCap, userId: senderId, session
+        tier, odds: cfg.odds, price, perWinCap: cfg.perWinCap, userId: senderId, session
     });
 
     const created = await LuckyGiftLog.create([{

@@ -3672,6 +3672,45 @@ body.gfx-weak-device .gift-seat-effect { animation: giftSeatEffectIn .3s both; }
 body.gfx-weak-device .gift-lane-item { animation: giftLaneInSimple .15s ease-out both; }
 @keyframes giftLaneInSimple { from { opacity: 0; } }
 
+/* =====================================================
+   ✅ طلب صريح (المالك — بند 2): شريط هدية جانبي يسار الشاشة حرفياً (بعكس .gift-lane-item
+   أعلاه، يمين دوماً بصرف النظر عن RTL) — يظهر للمُرسِل نفسه فوراً عند أول ضغطة (متفائل، لا
+   ينتظر السيرفر إطلاقاً)، يبقى حياً طوال الكومبو، ×count يَنبُض بكل ضغطة، يختفي بانزلاق ليسار
+   الشاشة عند انتهاء الجلسة. راجع gfxShowSideBanner/gfxBumpSideBanner/gfxHideSideBanner بـapp.js
+   ===================================================== */
+.gfx-side-banner {
+    position: fixed; z-index: 612; left: 10px; top: 92px;
+    display: flex; align-items: center; gap: 8px;
+    height: 40px; padding: 0 10px 0 14px; border-radius: 999px;
+    background: linear-gradient(270deg, rgba(255,79,163,.94) 25%, rgba(155,107,255,.96));
+    box-shadow: 0 4px 14px rgba(0,0,0,.4);
+    animation: gfxSideBannerIn .3s cubic-bezier(.2,1.4,.4,1) both;
+    pointer-events: none;
+}
+.gfx-side-banner.out { animation: gfxSideBannerOut .35s forwards; }
+@keyframes gfxSideBannerIn { from { transform: translateX(-60%); opacity: 0; } }
+@keyframes gfxSideBannerOut { to { transform: translateX(-70%); opacity: 0; } }
+.gfx-side-gift { font-size: 20px; filter: drop-shadow(0 2px 6px rgba(0,0,0,.5)); flex: none; }
+.gfx-side-gift img { width: 26px; height: 26px; border-radius: 8px; object-fit: cover; }
+.gfx-side-txt { font-size: 10px; line-height: 1.2; color: #fff; min-width: 0; }
+.gfx-side-txt b { display: block; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.gfx-side-sub { display: block; font-size: 9.5px; color: #e4d9ff; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
+.gfx-side-x {
+    font-family: 'Baloo Bhaijaan 2','Cairo',sans-serif; font-weight: 900; font-style: italic;
+    font-size: 18px; color: #fff; -webkit-text-stroke: 1.5px #000; paint-order: stroke fill;
+    text-shadow: 0 2px 0 #000, 0 0 10px rgba(0,0,0,.6); min-width: 28px; direction: ltr; flex: none;
+}
+.gfx-side-x.bump { animation: gfxSideXBump .22s; }
+@keyframes gfxSideXBump { 40% { transform: scale(1.4) rotate(4deg); } }
+.gfx-side-pending {
+    position: absolute; bottom: -16px; left: 10px; font-size: 9px; font-weight: 700;
+    color: #ffe9a8; background: rgba(0,0,0,.55); border-radius: 999px; padding: 1px 8px;
+    white-space: nowrap; direction: rtl;
+}
+@media (prefers-reduced-motion: reduce) {
+    .gfx-side-banner, .gfx-side-banner.out, .gfx-side-x.bump { animation: none !important; transition: none !important; }
+}
+
 /* ===== فقاعات متجر الدردشة الجديدة (8 تصاميم) — منسوخة من docs/design/fx-studio-prototype.html
    كتصاميم مبدئية (راجع بند 3 بالمواصفة: "ليست التصاميم النهائية، بل الأساس") =====
    bb = صنف أساسي مشترك (الحشو/الزوايا)، تُستخدم فوق صفوف رسائل الغرفة room-chat-message
