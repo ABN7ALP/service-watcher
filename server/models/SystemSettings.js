@@ -235,17 +235,21 @@ function validateLuckyGiftTier(tierKey, cfg) {
     return { rtp };
 }
 
-// ✅ طلب صريح: قائمة كمية صالحة لمحرّك الكومبو — أعداد صحيحة موجبة فريدة، لا تتجاوز 200 (سقف
-// taps بالطلب الواحد بـsocketService.js gift:combo)، و×1 دوماً ضمنها (أول قيمة افتراضية بالشيت)
+// 🛡️ إصلاح (مراجعة المالك — PR #199، بند 5): الحد الأقصى هنا كان مضبوطاً خطأً على 200 —
+// خلط بين "الكمية لكل ضغطة" (هذا الحقل) و"سقف الضغطات بكل طلب شبكة واحد" (GFX_COMBO_MAX_TAPS_PER_BATCH
+// بـapp.js، قيمة مختلفة تماماً: الخادم يُقسِّم أي كمية كبيرة إلى دفعات ≤200 وحدة بكل طلب تلقائياً،
+// فلا علاقة لها بالحد الأعلى لقيمة الشريحة الواحدة). القائمة المحفوظة فعلاً (520، 1314) كانت
+// بالفعل تتجاوز 200 قبل هذا الإصلاح — السقف الآن 1314 (أعلى قيمة مُستخدَمة فعلياً بالشيت الحالي)
 function validateComboQuantities(list) {
     if (!Array.isArray(list) || list.length === 0) {
         throw new Error('قائمة الكمية يجب أن تحتوي قيمة واحدة على الأقل');
     }
+    const MAX_QTY_PER_TAP = 1314;
     const seen = new Set();
     for (const raw of list) {
         const n = Number(raw);
-        if (!Number.isInteger(n) || n < 1 || n > 200) {
-            throw new Error(`قيمة كمية غير صالحة: ${raw} (يجب أن تكون عدداً صحيحاً بين 1 و200)`);
+        if (!Number.isInteger(n) || n < 1 || n > MAX_QTY_PER_TAP) {
+            throw new Error(`قيمة كمية غير صالحة: ${raw} (يجب أن تكون عدداً صحيحاً بين 1 و${MAX_QTY_PER_TAP})`);
         }
         if (seen.has(n)) throw new Error(`قيمة كمية مكرَّرة: ${n}`);
         seen.add(n);

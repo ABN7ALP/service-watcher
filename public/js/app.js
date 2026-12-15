@@ -1061,10 +1061,13 @@ document.addEventListener('DOMContentLoaded', () => {
     // عند تعريف باقي نظام العرض أسفل الملف. GiftStage مُحمَّلة من public/js/giftEngine.js
     // (سكربت منفصل قبل هذا الملف — راجع index.html) — منطق خالص بلا DOM، كل الخطّافات أدناه
     // (معرَّفة كدوال باسم أسفل الملف، hoisted فتتوفر هنا رغم الترتيب) هي كل الاتصال بالـDOM الفعلي
+    // 🛡️ إصلاح (مراجعة المالك — PR #199، بند 6): onLaneShow/onLaneMerge/onLaneHide (شريط
+    // "راعي الهدية" يمين الشاشة، #gift-stage-lane) حُذفت من هنا عمداً — كانت تُنتِج شريحة
+    // مكرّرة لنفس حدث gift:sent الذي يُغذّي الآن الشريط الجانبي يسار الشاشة (gfxFeedShowOrBump)
+    // + سطر الدردشة؛ لقطة شاشة المالك أظهرت ×132 مرتين + شريحة ثالثة لنفس الإرسال. منطق التتبّع
+    // نفسه (GiftStage._trackTopSender/_laneHandle) يبقى يعمل بلا ضرر (hooks اختيارية بالكامل
+    // بالتصميم — راجع giftEngine.js)، فقط لا يُرسَم بصرياً بعد اليوم
     const roomGiftStage = new GiftStage({
-        onLaneShow: (item) => giftStageOnLaneShow(item),
-        onLaneMerge: (item) => giftStageOnLaneMerge(item),
-        onLaneHide: (item) => giftStageOnLaneHide(item),
         onVideoPlay: (item, done) => giftStageOnVideoPlay(item, done),
         onVideoPreload: (item) => giftStageOnVideoPreload(item),
         onFly: (evt, recipient) => giftStageOnFly(evt, recipient),
@@ -18209,7 +18212,7 @@ function gfxShowSideBanner(gift) {
     el.className = 'gfx-side-banner';
     el.innerHTML = `
         <span class="gfx-side-gift">${giftEmojiOrImgHTML(gift, 20)}</span>
-        <span class="gfx-side-txt"><b>أنت</b><span class="gfx-side-sub">أرسل ${escapeHtml(gift?.name || 'هدية')}</span></span>
+        <span class="gfx-side-txt"><b>أنت</b><span class="gfx-side-sub">أرسلت ${escapeHtml(gift?.name || 'هدية')}</span></span>
         <span class="gfx-side-x" id="gfx-side-x">×0</span>
         <span class="gfx-side-pending" id="gfx-side-pending"></span>
     `;
