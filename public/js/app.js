@@ -18618,18 +18618,19 @@ function startGiftComboSession(ctx) {
     return session;
 }
 
-// 🛡️ مراجعة PR #193 (الجولة 5 — بند A): هدية الحظ تغلق الشيت وتنتقل لنفس زر الكومبو العائم
-// البصري (.gfx-combo/.gfx-cbtn) كبقية الهدايا، لكن بمحرّك إرسال مختلف جذرياً — كل ضغطة/تكرار
-// سحبة RNG مستقلة فعلياً بالخادم، فلا تصلح لـcreateComboSender (مصمَّم لتجميع/دفعات نفس
-// المضاعف الحتمي). لا محرّك جسيمات نار هنا (غير مطلوب، ولتفادي أي تراكب شبكي بين سحبات
-// متتالية — كل سحبة تنتظر ردّها قبل التالية). مؤثر الفوز يُعرَض فوق طبقة الغرفة المشتركة
-// (#gift-fx-ui عبر getGiftStageOverlay) لا داخل الشيت، المُغلَق أصلاً قبل بدء الجلسة
+// 🛡️ fix/gift-send-batching: هدية الحظ تغلق الشيت وتنتقل لنفس زر الكومبو العائم البصري
+// (.gfx-combo/.gfx-cbtn) كبقية الهدايا، وتشارك الآن نفس محرّك التجميع الشبكي المشترك
+// (createComboSender + gift:combo — راجع تعليقه أعلى الملف) بدل نداء REST منتظر بردّه قبل كل
+// ضغطة تالية (كان هذا بالضبط سبب حظر الضغط السريع بمحدّد المعدّل — كل ضغطة = طلب مستقل كامل).
+// كل ضغطة/تكرار يبقى سحبة RNG مستقلة فعلياً بالخادم (qty = taps بهذي الدفعة تحديداً، لا كمية
+// ثابتة ×تكرار كالهدايا العادية — راجع settleLuckyComboClaimInner بـgiftController.js)؛
+// النتائج تصل مُجمَّعة بمصفوفة results بترتيب حدوثها الحقيقي وتُشغَّل بالترتيب (showBatchResultEffect)
 function startLuckyComboSession(ctx) {
     activeGiftComboSession?.forceEnd();
     const { gift, unitPrice, receiverId, roomId, rules } = ctx;
     const comboWindowMs = (rules && rules.comboWindowMs) || 3000;
 
-    let ended = false, sending = false, holding = false, holdTimer = null;
+    let ended = false, holding = false, holdTimer = null;
     let count = 0;
     let comboTimer = performance.now();
     let insufficientPause = false;
@@ -18657,8 +18658,44 @@ function startLuckyComboSession(ctx) {
     const ringFg = layer.querySelector('#gfx-ring-fg');
     const RING_C = 2 * Math.PI * 46;
 
-    async function sendOne() {
-        if (ended || sending || insufficientPause) return;
+    // 🚀 نفس محرّك الكومبو المُجمَّع المشترك مع الهدايا العادية (راجع createComboSender أعلى
+    // الملف) — لا نداء شبكي منتظر لكل ضغطة بعد الآن، دفعة واحدة معلّقة بأي لحظة والضغطات
+    // المتراكمة أثناء انتظار ردّها تُرسَل كدفعة تالية فوراً فور وصوله
+    const comboSender = createComboSender({
+        buildPayload: () => ({ giftId: gift.id, recipientIds: [receiverId], roomId: roomId === 'main' ? undefined : roomId }),
+        onBalance: (balance, res) => {
+            const syncedUser = JSON.parse(localStorage.getItem('user')) || {};
+            syncedUser.coins = balance;
+            localStorage.setItem('user', JSON.stringify(syncedUser));
+            setHeaderCoinsSilent(balance);
+            const results = (res && res.results) || [];
+            if (results.length > 0) LuckyGiftUI.showBatchResultEffect(getGiftStageOverlay(), results);
+            // ✅ "دفع جزئي بقدر المستطاع" (السيرفر يُرجع processedQty أقل من qtyRequested عند
+            // نفاد الرصيد منتصف الدفعة) — نُصحِّح العدّاد المتفائل ونفتح شيت "رصيدك لا يكفي"
+            const shortfall = (res && typeof res.qtyRequested === 'number' && typeof res.processedQty === 'number')
+                ? Math.max(0, res.qtyRequested - res.processedQty) : 0;
+            if (shortfall > 0) {
+                count = Math.max(0, count - shortfall);
+                if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
+                stopHold();
+                insufficientPause = true;
+                openGiftLowBalanceSheet(Math.max(0, unitPrice * shortfall - (syncedUser.coins || 0)), () => {
+                    insufficientPause = false;
+                    comboTimer = performance.now();
+                });
+            }
+        },
+        onFail: (cost, code) => {
+            const revertUser = JSON.parse(localStorage.getItem('user')) || {};
+            revertUser.coins = (revertUser.coins || 0) + cost;
+            localStorage.setItem('user', JSON.stringify(revertUser));
+            setHeaderCoinsSilent(revertUser.coins);
+            if (code !== 'RATE_LIMITED') showNotification('تعذّر إرسال بعض هدايا الحظ، أُعيد رصيدها', 'error');
+        }
+    });
+
+    function tapOnce() {
+        if (ended || insufficientPause) return;
         const localUser = JSON.parse(localStorage.getItem('user')) || {};
         if (unitPrice > (localUser.coins || 0)) {
             stopHold();
@@ -18669,39 +18706,22 @@ function startLuckyComboSession(ctx) {
             });
             return;
         }
-        sending = true;
-        try {
-            const response = await fetch('/api/gifts/lucky/send', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ receiverId, giftId: gift.id, roomId: roomId === 'main' ? undefined : roomId })
-            });
-            const result = await response.json();
-            if (!response.ok || result.status !== 'success') {
-                if (result.code !== 'RATE_LIMITED' && result.message) showNotification(result.message, 'error');
-                return;
-            }
-            // ✅ مراجعة PR #193 (بند 3): الرصيد يُحدَّث محلياً فوراً من رد الطلب نفسه، قبل أي مؤثر
-            const freshUser = JSON.parse(localStorage.getItem('user')) || {};
-            freshUser.coins = (freshUser.coins || 0) - unitPrice + (result.data.winAmount || 0);
-            localStorage.setItem('user', JSON.stringify(freshUser));
-            setHeaderCoinsSilent(freshUser.coins);
-            count += 1;
-            if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
-            comboTimer = performance.now();
-            LuckyGiftUI.showResultEffect(getGiftStageOverlay(), result.data);
-        } catch (e) {
-            showNotification('خطأ بالاتصال', 'error');
-        } finally {
-            sending = false;
-        }
+        // ✅ تحديث متفائل فوري بسعر الوحدة فقط (طلب صريح — بند 1: "عدّاد، أنيميشن، رصيد متفائل
+        // فوراً") — أي ربح يصل لاحقاً مع ack الدفعة فيُصحِّح الرصيد تلقائياً (onBalance أعلاه)
+        localUser.coins -= unitPrice;
+        localStorage.setItem('user', JSON.stringify(localUser));
+        setHeaderCoinsSilent(localUser.coins);
+        comboSender.tap(unitPrice);
+        count += 1;
+        if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
+        comboTimer = performance.now();
     }
 
     function startHold() {
         if (holding) return;
         holding = true;
-        const loop = () => { if (!holding) return; sendOne(); holdTimer = setTimeout(loop, 450); };
-        holdTimer = setTimeout(loop, 450);
+        const loop = () => { if (!holding) return; tapOnce(); holdTimer = setTimeout(loop, 140); };
+        holdTimer = setTimeout(loop, 140);
     }
     function stopHold() { holding = false; clearTimeout(holdTimer); holdTimer = null; cbtn.classList.remove('gfx-press'); releaseCleanup?.(); }
 
@@ -18712,7 +18732,7 @@ function startLuckyComboSession(ctx) {
         cbtn.classList.add('gfx-press');
         activePointerId = e.pointerId;
         try { cbtn.setPointerCapture(e.pointerId); } catch (_) { /* متصفحات قديمة */ }
-        sendOne();
+        tapOnce();
         startHold();
         releaseCleanup?.();
         const onDocRelease = (ev) => { if (ev.pointerId !== activePointerId) return; stopHold(); };
@@ -18733,13 +18753,14 @@ function startLuckyComboSession(ctx) {
         if (insufficientPause) return;
         const left = Math.max(0, 1 - (now - comboTimer) / comboWindowMs);
         ringFg.style.strokeDashoffset = RING_C * (1 - left);
-        if (left <= 0 && !holding && !sending) endSession();
+        if (left <= 0 && !holding) endSession();
     }
     rafId = requestAnimationFrame(frame);
 
     function endSession() {
         if (ended) return;
         ended = true;
+        comboSender.end();
         cancelAnimationFrame(rafId);
         layer.remove();
         if (activeGiftComboSession === session) activeGiftComboSession = null;
@@ -18748,13 +18769,14 @@ function startLuckyComboSession(ctx) {
         if (ended) return;
         stopHold();
         ended = true;
+        comboSender.end();
         cancelAnimationFrame(rafId);
         layer.remove();
     }
 
     const session = { endSession, forceEnd };
     activeGiftComboSession = session;
-    sendOne(); // ✅ أول ضغطة فورية (نفس سلوك جلسة الكومبو العادية)
+    tapOnce(); // ✅ أول ضغطة فورية (نفس سلوك جلسة الكومبو العادية)
     return session;
 }
 
@@ -19556,7 +19578,8 @@ function wireGiftSelectionAndQty(rootEl, onSelectGift) {
 const GFX_COMBO_RETRY_DELAYS_MS = [300, 800, 1500];
 const GFX_COMBO_DEFINITIVE_FAIL_CODES = new Set([
     'INSUFFICIENT', 'BAD_QTY', 'BAD_SEQ', 'BAD_TAPS', 'BAD_COMBO_ID',
-    'NO_GIFT', 'NO_ROOM', 'NO_RECIPIENTS', 'NO_VALID_RECIPIENTS', 'NO_SENDER'
+    'NO_GIFT', 'NO_ROOM', 'NO_RECIPIENTS', 'NO_VALID_RECIPIENTS', 'NO_SENDER',
+    'AGE_GATE' // ✅ fix/gift-send-batching: هدايا حظ لمرسل دون 18 — إعادة المحاولة ستفشل دوماً بنفس السبب
 ]);
 function createComboSender({ buildPayload, onBalance, onFail }) {
     let comboId = null;

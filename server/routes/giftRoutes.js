@@ -41,6 +41,9 @@ router.post('/send-public', giftController.sendPublicGift);
 router.post('/send-batch', giftController.sendGiftBatch);
 // ✅ feat/lucky-gifts: مسار الحظ مستقل عن /send العادي — راجع luckyGiftController
 router.get('/lucky/rules/:tier', luckyGiftController.getLuckyGiftRules);
-router.post('/lucky/send', financialLimiter, luckyGiftController.sendLuckyGift);
+// ✅ fix/gift-send-batching: financialLimiter (12/10 دقائق) كان يحظر أي ضغط مستمر طبيعي —
+// المسار الآن محمي بسلّة الرموز المشتركة لكل مسارات الهدايا (راجع isGiftSendRateLimited
+// داخل sendLuckyGift نفسها، نفس سلّة gift:combo تماماً)
+router.post('/lucky/send', luckyGiftController.sendLuckyGift);
 
 module.exports = router;

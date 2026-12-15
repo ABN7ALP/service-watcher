@@ -11,6 +11,10 @@ const giftComboTxSchema = new mongoose.Schema({
     comboId: { type: String, required: true },
     seq: { type: Number, required: true },
     balanceAfter: { type: Number, required: true },
+    // ✅ fix/gift-send-batching: فقط لدفعات هدايا الحظ (نتائج RNG لكل وحدة) — تُقرأ عند إعادة
+    // محاولة بنفس المفتاح (DUPLICATE_SEQ) لإعادة نفس النتيجة بالضبط بدل إعادة السحب. غير
+    // مُستخدَمة إطلاقاً بمسار الهدايا العادية (raw object، لا حاجة لِschema صارم هنا)
+    resultPayload: { type: mongoose.Schema.Types.Mixed, default: null },
     createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 }
 });
 
