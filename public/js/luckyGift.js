@@ -140,10 +140,10 @@
             const res = await fetch(`/api/gifts/lucky/rules/${encodeURIComponent(tier)}`, { headers: { Authorization: `Bearer ${token}` } });
             const json = await res.json();
             if (!res.ok || json.status !== 'success') throw new Error(json.message || 'فشل التحميل');
-            const { odds, perWinCap, dailyWinCap, hostPct } = json.data;
+            const { odds, perWinCap, hostPct } = json.data;
             wrap.querySelector('.lucky-gift-rules-body').innerHTML = `
                 <p>كل إرسال: ${Math.round(hostPct * 100)}٪ ألماس للمضيف دائماً، ولك فرصة ربح كوينز بالمضاعفات التالية.
-                أقصى ربح في المرة ${perWinCap.toLocaleString('en-US')}، وفي اليوم ${dailyWinCap.toLocaleString('en-US')}.
+                أقصى ربح في المرة ${perWinCap.toLocaleString('en-US')}.
                 الكوينز الرابحة تُصرف هدايا ولا تُسحب نقداً.</p>
                 <table class="lucky-gift-rules-table"><tbody>
                     ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td>${o.probability}٪</td></tr>`).join('')}

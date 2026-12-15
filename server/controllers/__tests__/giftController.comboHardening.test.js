@@ -28,6 +28,7 @@ const GiftLog = require('../../models/GiftLog');
 const GiftComboTx = require('../../models/GiftComboTx');
 const VoiceRoom = require('../../models/VoiceRoom');
 const LedgerEntry = require('../../models/LedgerEntry');
+const SystemSettings = require('../../models/SystemSettings');
 const { reserveGiftCombo, settleGiftComboClaim } = require('../giftController');
 
 // ✅ غلاف "ثنائي الاستخدام" (Promise + سلسلة استعلام) — نفس شكل ما يُرجعه Mongoose فعلياً:
@@ -175,6 +176,13 @@ function wireMocks(db) {
     });
     jest.spyOn(GiftComboTx, 'findOne').mockImplementation((filter) => chainable(db.comboTx.get(filter.key) || null));
     jest.spyOn(mongoose, 'startSession').mockImplementation(async () => makeFakeSession(db));
+    // 🛡️ إصلاح جذري (مراجعة المالك — PR #199، بند 3): prepareGiftComboSend تستدعي
+    // getAllowedComboQuantities التي تقرأ SystemSettings.getSettings() حقيقياً (منذ إصلاح عطل
+    // الكمية ×66) — بلا هذا mock كانت كل الاستدعاءات غير الممتحنة مباشرة بهذا السطر (أي عبر
+    // settleGiftComboClaim/reserveGiftCombo) تُعلِّق Mongoose إلى الأبد بانتظار اتصال قاعدة
+    // بيانات حقيقية غير موجود هنا — هذا كان السبب الجذري الحقيقي لتعليق الاختبار (20 ثانية)
+    // المُبلَّغ عنه سابقاً خطأً كـ"علّة معروفة" — لم يكن كذلك إطلاقاً
+    jest.spyOn(SystemSettings, 'getSettings').mockResolvedValue({ comboQuantities: [1, 10, 66, 99, 188, 520, 1314] });
 }
 
 describe('reserveGiftCombo — النواة المعاملاتية', () => {

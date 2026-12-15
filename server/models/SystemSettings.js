@@ -142,7 +142,10 @@ const systemSettingsSchema = new mongoose.Schema({
     // راجع validateLuckyGiftTier). odds: مضاعف → نسبة احتمال (٪)، يجب أن يجمع 100 تماماً.
     // hostPct: نسبة ثابتة للمضيف (ألماس) من كل إرسال. roomPct: نسبة الغرفة/الوكالة.
     // poolPct: نسبة صندوق الجوائز (يجب أن تتجاوز RTP المحسوبة من odds لتبقى مربحة للمنصة على
-    // المدى الطويل). perWinCap/dailyWinCap: كوينز، أقصى ربح بالمرة/باليوم لكل حساب لهذي الفئة
+    // المدى الطويل). perWinCap: كوينز، أقصى ربح بالمرة الواحدة لهذي الفئة.
+    // 🛡️ مراجعة المالك (PR #199): لا dailyWinCap بعد الآن — كان يُصفِّر أي ربح حقيقي مسحوب
+    // بصمت بعد استهلاك سقف يومي وهمي، بينما السحبات نفسها تستمر مدفوعة بالكامل (راجع
+    // luckyGiftEngine.js لتفصيل العطل وسبب إزالته)
     luckyGiftTiers: {
         type: new mongoose.Schema({
             normal: { type: mongoose.Schema.Types.Mixed, required: true },
@@ -160,7 +163,7 @@ const systemSettingsSchema = new mongoose.Schema({
                     { multiplier: 50, probability: 0.05 },
                     { multiplier: 100, probability: 0.008 }
                 ],
-                hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000, dailyWinCap: 20000
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.80, perWinCap: 10000
             },
             medium: {
                 odds: [
@@ -173,7 +176,7 @@ const systemSettingsSchema = new mongoose.Schema({
                     { multiplier: 100, probability: 0.005 },
                     { multiplier: 500, probability: 0.002 }
                 ],
-                hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000, dailyWinCap: 20000
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000
             },
             premium: {
                 odds: [
@@ -187,7 +190,7 @@ const systemSettingsSchema = new mongoose.Schema({
                     { multiplier: 500, probability: 0.0015 },
                     { multiplier: 1000, probability: 0.00025 }
                 ],
-                hostPct: 0.10, roomPct: 0.02, poolPct: 0.86, perWinCap: 10000, dailyWinCap: 20000
+                hostPct: 0.10, roomPct: 0.02, poolPct: 0.86, perWinCap: 10000
             }
         })
     },
@@ -225,12 +228,9 @@ function validateLuckyGiftTier(tierKey, cfg) {
     if (hostPct + rtp * 0.70 > 0.80) {
         throw new Error(`فئة "${tierKey}": hostPct + RTP×0.70 (${((hostPct + rtp * 0.70) * 100).toFixed(2)}٪) يجب ألا يتجاوز 80٪`);
     }
-    const perWinCap = Number(cfg.perWinCap), dailyWinCap = Number(cfg.dailyWinCap);
-    if (!Number.isFinite(perWinCap) || perWinCap <= 0 || !Number.isFinite(dailyWinCap) || dailyWinCap <= 0) {
-        throw new Error(`فئة "${tierKey}": perWinCap/dailyWinCap يجب أن تكونا أرقاماً موجبة`);
-    }
-    if (perWinCap > dailyWinCap) {
-        throw new Error(`فئة "${tierKey}": perWinCap لا يمكن أن يتجاوز dailyWinCap`);
+    const perWinCap = Number(cfg.perWinCap);
+    if (!Number.isFinite(perWinCap) || perWinCap <= 0) {
+        throw new Error(`فئة "${tierKey}": perWinCap يجب أن يكون رقماً موجباً`);
     }
     return { rtp };
 }

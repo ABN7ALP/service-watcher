@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const LuckyGiftPool = require('../models/LuckyGiftPool');
-const LuckyGiftDailyCap = require('../models/LuckyGiftDailyCap');
 
 /**
  * قرعة آمنة (crypto، لا Math.random) على جدول احتمالات فئة واحدة. odds: [{multiplier, probability}]
@@ -44,23 +43,26 @@ function downgradeToAffordable(odds, drawnMultiplier, price, maxAffordable) {
 }
 
 /**
- * يقرأ صندوق الفئة + سقف المستخدم اليومي (فرشاً كاملاً داخل معاملة المستدعي)، يخفّض الربح
- * المسحوب لأكبر مضاعف يحتمله الثلاثي (perWinCap/السقف اليومي المتبقي/رصيد الصندوق)، ثم يحجز
- * الربح النهائي ذرّياً من الصندوق ومن السقف اليومي معاً. 🛡️ أمان التزامن: القراءة والكتابة هنا
- * بنفس معاملة Mongo الحقيقية للمستدعي — أي طلب آخر يلمس صندوق الفئة أو سقف هذا المستخدم/اليوم
- * بالتوازي يُسقِط إحدى المعاملتين بتضارب كتابة حقيقي (code 112)، فتُعاد كل الدالة المستدعية من
- * جديد تلقائياً (session.withTransaction) بقراءة طرية — لا اعتماد على شرط $gte وحده (نفس نمط
+ * يقرأ صندوق الفئة (فرشاً كاملاً داخل معاملة المستدعي)، يخفّض الربح المسحوب لأكبر مضاعف
+ * يحتمله الثنائي (perWinCap/رصيد الصندوق)، ثم يحجزه ذرّياً من الصندوق. 🛡️ أمان التزامن: القراءة
+ * والكتابة هنا بنفس معاملة Mongo الحقيقية للمستدعي — أي طلب آخر يلمس صندوق الفئة بالتوازي
+ * يُسقِط إحدى المعاملتين بتضارب كتابة حقيقي (code 112)، فتُعاد كل الدالة المستدعية من جديد
+ * تلقائياً (session.withTransaction) بقراءة طرية — لا اعتماد على شرط $gte وحده (نفس نمط
  * computeCoinSpendSplit/purchaseFrame بهذا المشروع)
+ *
+ * 🛡️ مراجعة المالك (PR #199): لا سقف يومي (dailyWinCap) هنا بعد الآن — كان يُصفِّر كل ربح
+ * فعلي مسحوب (drawnMultiplier>0) بصمت بمجرد استهلاك المستخدم لسقفه اليومي، بينما السحبات
+ * تستمر تُخصَم بكامل سعرها — أي "ربح حقيقي يُصفَّر" دون علم المستخدم، بالضبط ما رفضه المالك
+ * صراحة. perWinCap (أقصى ربح بالمرة الواحدة) ورصيد الصندوق (لا يمكن دفع أكثر مما فيه) يبقيان:
+ * كلاهما يُطبَّقان على نفس السحبة التي يُحتسَب لها الربح، لا يُسقِطان ربح سحبة مختلفة تماماً
+ * وصلت لاحقاً فقط لأن سحبات سابقة "استهلكت" حصّة يومية وهمية. نظام النزاهة الكامل (جداول ppm
+ * صحيحة، فحص الاحتياطي قبل الخصم، provably fair) يأتي لاحقاً بـfeat/lucky-integrity منفصلة.
  */
-async function drawAndReserveWin({ tier, odds, price, perWinCap, dailyWinCap, userId, session }) {
+async function drawAndReserveWin({ tier, odds, price, perWinCap, userId, session }) {
     const drawnMultiplier = drawMultiplier(odds);
 
     const pool = await LuckyGiftPool.getOrCreate(tier, session);
-    const date = LuckyGiftDailyCap.todayKey();
-    const dailyCap = await LuckyGiftDailyCap.getOrCreate(userId, tier, date, session);
-
-    const dailyRemaining = Math.max(0, dailyWinCap - dailyCap.totalWin);
-    const maxAffordable = Math.min(perWinCap, dailyRemaining, pool.poolBalance);
+    const maxAffordable = Math.min(perWinCap, pool.poolBalance);
 
     const { multiplier: paidMultiplier, win } = downgradeToAffordable(odds, drawnMultiplier, price, maxAffordable);
 
@@ -71,13 +73,6 @@ async function drawAndReserveWin({ tier, odds, price, perWinCap, dailyWinCap, us
             { session }
         );
         if (!poolUpdate) throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً'), { code: 'LUCKY_POOL_RACE' });
-
-        const capUpdate = await LuckyGiftDailyCap.findOneAndUpdate(
-            { user: userId, tier, date, totalWin: { $lte: dailyWinCap - win } },
-            { $inc: { totalWin: win } },
-            { session }
-        );
-        if (!capUpdate) throw Object.assign(new Error('السقف اليومي للربح استُهلِك حالياً'), { code: 'LUCKY_CAP_RACE' });
     }
 
     return { drawnMultiplier, paidMultiplier, winAmount: win };

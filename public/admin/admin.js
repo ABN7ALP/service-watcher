@@ -1334,7 +1334,6 @@ class AdminDashboard {
                 <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${(cfg.roomPct * 100).toFixed(3)}" step="any" min="0"></div>
                 <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${(cfg.poolPct * 100).toFixed(3)}" step="any" min="0"></div>
                 <div class="form-group"><label>أقصى ربح للمرة (perWinCap)</label><input type="number" class="form-control" data-per-win-cap value="${cfg.perWinCap}" min="1"></div>
-                <div class="form-group"><label>أقصى ربح باليوم (dailyWinCap)</label><input type="number" class="form-control" data-daily-win-cap value="${cfg.dailyWinCap}" min="1"></div>
             </div>
             <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
             <div style="display:flex;align-items:center;gap:10px;border-top:1px solid #2a2f45;padding-top:10px;flex-wrap:wrap;">
@@ -1397,8 +1396,7 @@ class AdminDashboard {
             hostPct: (parseFloat(card.querySelector('[data-host-pct]').value) || 0) / 100,
             roomPct: (parseFloat(card.querySelector('[data-room-pct]').value) || 0) / 100,
             poolPct: (parseFloat(card.querySelector('[data-pool-pct]').value) || 0) / 100,
-            perWinCap: parseInt(card.querySelector('[data-per-win-cap]').value) || 0,
-            dailyWinCap: parseInt(card.querySelector('[data-daily-win-cap]').value) || 0
+            perWinCap: parseInt(card.querySelector('[data-per-win-cap]').value) || 0
         };
     }
 
