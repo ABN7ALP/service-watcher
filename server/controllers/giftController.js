@@ -1542,11 +1542,18 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 
     const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
     const session = await mongoose.startSession();
-    let claim, txError, updatedSender;
-    let processedQty = 0;
-    const results = [];
+    let claim, txError, updatedSender, processedQty, results;
     try {
         await session.withTransaction(async () => {
+            // 🐛 إصلاح جذري: processedQty/results يجب أن يُصفَّرا هنا بالضبط، داخل نص المعاملة —
+            // session.withTransaction يُعيد تنفيذ هذا الـcallback بالكامل من الصفر تلقائياً عند
+            // أي TransientTransactionError (تعارض كتابة عابر)، لكن متغيّرات بنطاق خارجي لا
+            // تُصفَّر بين المحاولات. إن بقيا مُعرَّفين خارج الـcallback، محاولة فاشلة (كتابتها
+            // مُتراجَع عنها فعلياً) تزيد processedQty/results رغم ذلك، فتُحتسَب وحدات "مُعالَجة"
+            // أكثر من الموجودة فعلياً بالقاعدة عند نجاح المحاولة التالية — هذا بالضبط ما لاحظه
+            // المالك: عدّاد الكومبو يتجاوز عدد الهدايا/السحبات المُسجَّلة فعلياً
+            processedQty = 0;
+            results = [];
             try {
                 const created = await GiftComboTx.create([{ key, sender: senderId, comboId, seq, balanceAfter: 0 }], { session });
                 claim = created[0];

@@ -17239,7 +17239,7 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                         : (list[0] || null);
                     // ✅ طلب صريح: التبديل لتبويب ملحمية/أسطورية يُعيد الكمية لـ×1. هدايا الحظ
                     // (مراجعة PR #193) دوماً ×1 — كل ضغطة سحبة مستقلة، لا كمية مجمَّعة
-                    if (tab === 'epic' || tab === 'legendary' || tab === 'fanclub' || tab === 'lucky') qty = rules.quantities[0] || 1;
+                    if (tab === 'epic' || tab === 'legendary' || tab === 'fanclub' || tab === 'lucky' || (sel && sel.lucky && sel.lucky.tier)) qty = rules.quantities[0] || 1;
                     renderTabs();
                     renderGrid();
                     renderQty();
@@ -17257,7 +17257,9 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             const box = document.getElementById('gsheet-lucky-banner');
             const shell = box ? box.closest('.gsheet-shell') : null;
             if (!box) return;
-            if (tab === 'lucky' && sel && sel.lucky && sel.lucky.tier) {
+            // ✅ طلب صريح: البانر يظهر لأي هدية حظ محدَّدة بغض النظر عن التبويب الحالي (قد تكون
+            // مختارة من تبويبها الأصلي "شائعة" مثلاً، لا تبويب "🍀 حظ" حصراً)
+            if (sel && sel.lucky && sel.lucky.tier) {
                 const maxMultiplier = sel.lucky.tier === 'premium' ? 1000 : (sel.lucky.tier === 'medium' ? 500 : 100);
                 box.innerHTML = LuckyGiftUI.bannerHTML(sel.lucky.tier, maxMultiplier);
                 LuckyGiftUI.wireBannerControls(box);
@@ -17278,7 +17280,7 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                 ? `<img src="${giftImg(g.imageUrl, 96)}" data-gift-original-src="${g.imageUrl}" data-gift-fallback-icon="${fallbackIcon}" alt="" loading="lazy" decoding="async" style="width:1.3em;height:1.3em;object-fit:contain;${tintStyle}">`
                 : `<span>${fallbackIcon}</span>`;
             return `
-                ${g._fanClubTint ? '<span class="gsheet-tag fanclub-gift-tag">هدية النادي</span>' : (cat.k === 'lucky' ? '<span class="gsheet-tag">🍀 حظ</span>' : (cat.k === 'legendary' ? '<span class="gsheet-tag">أسطوري</span>' : ''))}
+                ${g._fanClubTint ? '<span class="gsheet-tag fanclub-gift-tag">هدية النادي</span>' : ((g.lucky && g.lucky.tier) ? '<span class="gsheet-tag">🍀 حظ</span>' : (cat.k === 'legendary' ? '<span class="gsheet-tag">أسطوري</span>' : ''))}
                 <span class="gsheet-gi">${img}</span>
                 <span class="gsheet-gn">${escapeHtml(g.name)}</span>
                 <span class="gsheet-gp">${coinIconHTML(11)}${(g.discountedPrice || g.price).toLocaleString('en-US')}</span>
@@ -17331,7 +17333,13 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
                     } else {
                         b.innerHTML = gsheetCellInner(g, cat);
                         b.setAttribute('aria-pressed', String(!!sel && sel.id === g.id));
-                        b.addEventListener('click', () => { sel = g; renderGrid(); renderWealth(); renderLuckyBanner(); });
+                        // ✅ طلب صريح (مراجعة المالك): هدية الحظ تُختار من أي تبويب تظهر فيه فعلياً
+                        // (لا تبويب "🍀 حظ" حصراً) — تثبيت الكمية ×1 يتبع نفس القاعدة هنا أيضاً
+                        b.addEventListener('click', () => {
+                            sel = g;
+                            if (g.lucky && g.lucky.tier) qty = rules.quantities[0] || 1;
+                            renderGrid(); renderQty(); renderWealth(); renderLuckyBanner();
+                        });
                     }
                     pg.appendChild(b);
                 });
@@ -17353,7 +17361,7 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
             // 🛡️ مراجعة PR #193: هدايا الحظ دوماً ×1 — كل ضغطة سحبة مستقلة بالخادم، لا تراكم كمية
             if (qbtn) {
                 qbtn.textContent = `×${qty.toLocaleString('en-US')} ▾`;
-                qbtn.disabled = tab === 'lucky';
+                qbtn.disabled = tab === 'lucky' || !!(sel && sel.lucky && sel.lucky.tier);
             }
             const menu = document.getElementById('gsheet-qmenu');
             if (!menu) return;
@@ -17492,7 +17500,7 @@ async function showRoomGiftModal(roomId, presetTarget = null) {
         // اللاحقة — راجع startGiftComboSession أسفل الملف لكل التفاصيل
         function handleSend() {
             if (!sel) return;
-            if (tab === 'lucky') { handleLuckySend(); return; }
+            if (sel.lucky && sel.lucky.tier) { handleLuckySend(); return; }
             const recipients = getRecipients();
             if (recipients.length === 0) {
                 showNotification('اختر مستلماً واحداً على الأقل', 'warning', 'fa-user');
@@ -18685,11 +18693,19 @@ function startLuckyComboSession(ctx) {
                 });
             }
         },
-        onFail: (cost, code) => {
+        onFail: (cost, code, message, taps) => {
             const revertUser = JSON.parse(localStorage.getItem('user')) || {};
             revertUser.coins = (revertUser.coins || 0) + cost;
             localStorage.setItem('user', JSON.stringify(revertUser));
             setHeaderCoinsSilent(revertUser.coins);
+            // 🐛 إصلاح جذري (مراجعة المالك): دفعة فاشلة بالكامل (بما فيها RATE_LIMITED الصامتة)
+            // كانت تُعيد الرصيد لكن لا تُصحِّح العدّاد المعروض أبداً — فيبقى العدّاد أكبر من
+            // عدد الهدايا المُؤكَّدة فعلياً بالخادم. taps هنا هو بالضبط عدد الوحدات بهذي
+            // الدفعة الفاشلة (راجع توقيع settle() بـcreateComboSender أعلى الملف)
+            if (taps) {
+                count = Math.max(0, count - taps);
+                if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
+            }
             if (code !== 'RATE_LIMITED') showNotification('تعذّر إرسال بعض هدايا الحظ، أُعيد رصيدها', 'error');
         }
     });
@@ -19581,13 +19597,27 @@ const GFX_COMBO_DEFINITIVE_FAIL_CODES = new Set([
     'NO_GIFT', 'NO_ROOM', 'NO_RECIPIENTS', 'NO_VALID_RECIPIENTS', 'NO_SENDER',
     'AGE_GATE' // ✅ fix/gift-send-batching: هدايا حظ لمرسل دون 18 — إعادة المحاولة ستفشل دوماً بنفس السبب
 ]);
+// ✅ مراجعة المالك (fix/gift-send-batching، الجولة 2): "accumulate while in-flight فقط" لا
+// يكفي — بزمن ack منخفض (~30-50ms، كالطبيعي محلياً/شبكة جيدة) يكاد كل ضغطة تصل قبل أن ينتهي
+// الطلب السابق، فيبقى معدّل الطلبات قريباً من معدّل الضغط الفعلي (حتى 20/ث) ويتجاوز أي دلو
+// رموز معقول. فاصل تجميع إلزامي 250ms بين كل طلب والتالي (لا علاقة له بزمن الرد نفسه) يضمن
+// ≤4 طلبات/ث فعلياً مهما بلغ معدّل الضغط — هذا بالضبط ما طلبه المالك أصلاً ("Every 250ms...flush")
+const GFX_COMBO_FLUSH_INTERVAL_MS = 250;
+// ✅ مراجعة المالك (الجولة 2): يطابق سقف الخادم (BAD_TAPS لو taps>200 بـsocketService.js) —
+// تراكم استثنائي (نقر بوت/سكربت أسرع من أي إنسان فعلياً، أو ack بطيء مؤقتاً) قد يجمع أكثر من
+// 200 ضغطة قبل الفلاش التالي؛ إرسالها كلها بطلب واحد كان يُرفَض كاملاً برمز حاسم (لا إعادة
+// محاولة) فتظهر رسالة فشل رغم أن كل ضغطة "صالحة" فعلياً. الحل: قصّ كل دفعة بحد 200، والباقي
+// يبقى بالتراكم المحلي لتُرسَل بالفلاش التالي تلقائياً — لا ضغطة تُفقَد أو تُرفَض أبداً
+const GFX_COMBO_MAX_TAPS_PER_BATCH = 200;
 function createComboSender({ buildPayload, onBalance, onFail }) {
     let comboId = null;
     let seq = 0;
     let pendingTaps = 0;
     let pendingCost = 0;
     let inFlight = false;
-    let ended = false;
+    let stopped = false; // ✅ لا ضغطات جديدة بعد end() — لكن الدفعات المتراكمة تبقى تُصفَّى بنفس المسار الموثوق (راجع أسفل)
+    let flushTimer = null;
+    let lastFlushAt = 0;
 
     function settle(taps, cost, err, res) {
         inFlight = false;
@@ -19602,13 +19632,12 @@ function createComboSender({ buildPayload, onBalance, onFail }) {
             // الناتج NaN، يُخزَّن بـlocalStorage (JSON.stringify يحوّل NaN لـnull حرفياً)
             onBalance(res.balanceAfter, res, cost, taps);
         }
-        maybeSendNext();
+        scheduleFlush();
     }
 
     function sendBatch(mySeq, taps, cost, attempt) {
         const payload = { comboId, seq: mySeq, taps, ...buildPayload(taps) };
         socket.timeout(6000).emit('gift:combo', payload, (err, res) => {
-            if (ended) return; // ✅ جلسة انتهت أثناء انتظار الردّ — لا نلمس حالة بعد end()
             const failed = !!err || !res?.ok;
             const isDefinitive = !err && res && GFX_COMBO_DEFINITIVE_FAIL_CODES.has(res.code);
             if (failed && !isDefinitive && attempt < GFX_COMBO_RETRY_DELAYS_MS.length) {
@@ -19619,40 +19648,54 @@ function createComboSender({ buildPayload, onBalance, onFail }) {
         });
     }
 
-    function maybeSendNext() {
-        if (ended || inFlight || pendingTaps === 0) return;
+    function doFlush() {
+        flushTimer = null;
+        if (inFlight || pendingTaps === 0) return;
+        lastFlushAt = Date.now();
         inFlight = true;
-        const taps = pendingTaps, cost = pendingCost;
-        pendingTaps = 0;
-        pendingCost = 0;
+        // ✅ تكلفة الوحدة ثابتة عملياً طوال الجلسة (buildPayload يُثبِّت qty=1 بعد أول ضغطة لدى
+        // الهدايا العادية، وهدايا الحظ دوماً وحدة واحدة بسعر ثابت) — القسمة هنا آمنة لحساب
+        // تكلفة الدفعة المقصوصة بدقة، والباقي يبقى متراكماً لحين الفلاش التالي
+        const taps = Math.min(pendingTaps, GFX_COMBO_MAX_TAPS_PER_BATCH);
+        const costPerTap = pendingCost / pendingTaps;
+        const cost = taps === pendingTaps ? pendingCost : Math.round(costPerTap * taps);
+        pendingTaps -= taps;
+        pendingCost -= cost;
         const mySeq = ++seq;
         sendBatch(mySeq, taps, cost, 0);
     }
 
+    // ✅ أول ضغطة (دلو فارغ، لا تجميع سابق) تنطلق شبه فورية — الفاصل 250ms يُحتسَب من بداية
+    // آخر طلب فعلي، لا من كل ضغطة، فلا يؤخّر الإحساس الفوري بأول ضغطة بالجلسة
+    // 🐛 إصلاح جذري (مراجعة المالك — "معظم الضغطات لا تزال تُرفَض"، العدّاد لا يطابق المُؤكَّد):
+    // end() القديمة كانت تُفرِّغ pendingTaps المتبقية بحلقة طلبات مُرسَلة معاً دفعة واحدة بلا أي
+    // تباعد 250ms وبلا ack/إعادة محاولة (socket.emit(...,()=>{})) — عدة طلبات متلاحقة كهذي
+    // تصطدم بمحدِّد المعدّل (RATE_LIMITED) بسهولة (لا تباعد بينها إطلاقاً)، وبما أن ردّها
+    // يُرمى أرضاً تماماً، الرفض يضيع بصمت: لا إعادة محاولة، ولا تصحيح للعدّاد المعروض، ولا
+    // استرجاع الرصيد المتفائل — هذا بالضبط سبب "العدّاد المعروض ضعف الوحدات المُؤكَّدة فعلياً"
+    // الذي لاحظه المالك تحديداً بهدايا الحظ (حيث التجميع أكبر فالمتبقي عند الإنهاء أكبر أيضاً).
+    // الحل: end() لا تُفرِّغ شيئاً بنفسها إطلاقاً — فقط تمنع ضغطات جديدة (stopped) وتُطلِق فلاشاً
+    // فورياً عبر نفس مسار doFlush/sendBatch/settle الموثوق (إعادة محاولة + تصحيح عدّاد عند الفشل)؛
+    // scheduleFlush المُستدعاة من settle() تستمر تلقائياً حتى يصل pendingTaps للصفر، دفعة بعد
+    // آخرى، كل واحدة بتباعد 250ms وبنفس حماية الـack — لا طلبات "مُلقاة" بلا متابعة بعد اليوم
+    function scheduleFlush(immediate) {
+        if (inFlight || flushTimer || pendingTaps === 0) return;
+        const wait = immediate ? 0 : Math.max(0, GFX_COMBO_FLUSH_INTERVAL_MS - (Date.now() - lastFlushAt));
+        flushTimer = setTimeout(doFlush, wait);
+    }
+
     function tap(cost) {
-        if (ended) return;
+        if (stopped) return;
         if (!comboId) comboId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         pendingTaps++;
         pendingCost += cost;
-        maybeSendNext(); // ✅ أول ضغطة (أو أي ضغطة والأنبوب فارغ) تنطلق فوراً بلا انتظار إطلاقاً
+        scheduleFlush();
     }
 
     function end() {
-        // ✅ نادر فعلياً (الأنبوب عادة فارغ قبل وصولنا هنا — الجلسة تنتهي طبيعياً بعد 3 ثوانٍ
-        // خمول، لا أثناء ضغط فعلي): أي ضغطات تراكمت ولم تُرسَل بعد عند إنهاء قسري (مغادرة
-        // الغرفة أثناء الضغط مثلاً) تُرسَل مرة أخيرة best-effort — الواجهة البصرية للجلسة
-        // تُزال بصرف النظر، فلا ننتظر ردّها ولا نهتم بنتيجتها هنا (فقط مزامنة أمانة مع السيرفر)
-        if (pendingTaps > 0 && !ended) {
-            const taps = pendingTaps, cost = pendingCost;
-            const mySeq = ++seq;
-            const payload = { comboId, seq: mySeq, taps, ...buildPayload(taps) };
-            socket.timeout(6000).emit('gift:combo', payload, () => {});
-        }
-        ended = true;
-        comboId = null;
-        seq = 0;
-        pendingTaps = 0;
-        pendingCost = 0;
+        stopped = true;
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+        scheduleFlush(true);
     }
 
     return { tap, end };
