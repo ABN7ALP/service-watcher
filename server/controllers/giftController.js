@@ -1629,7 +1629,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 // ✅ أثر جانبي best-effort بعد التزام دفعة حظ — بثّ الرصيد للمرسل + إعلان الغرفة/الجمهور لكل
 // وحدة مؤهّلة (×10 فصاعداً) بنفس تدرّج sendLuckyGift الفردي بالضبط، وحدة بوحدة بترتيب حدوثها
 // الحقيقي. بلا خبرة/نقاط نادي معجبين (مسار هدايا الحظ مستقل عن تلك الأنظمة بتصميمه الأصلي)
-async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results }) {
+async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results, comboId }) {
     const { sender, receiver, receiverId, gift, tier, cleanRoomId, price } = prepared;
     if (sender.socketId && io) {
         io.to(sender.socketId).emit('balanceUpdate', { newBalance: sender.balance, newCoins: balanceAfter });
@@ -1660,6 +1660,12 @@ async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results })
             const total = addRoomSupportTotal(cleanRoomId.toString(), receiverId, totalCost);
             emitRoomSupportUpdated(io, cleanRoomId, receiverId, total);
         }
+        // ✅ طلب صريح (بند 2 — تعليق المنسِّق): هدايا الحظ لم تكن تبثّ 'gift:sent' إطلاقاً
+        // (كانت فقط تبثّ luckyGift:roomResult لـ×10 فأكثر) — فالشريط الجانبي/الدردشة العادية لم
+        // يكونا يريان بقية المشاهدين إرسال هدية حظ بأي عدد كان. نفس القناة المُستخدَمة بالهدايا
+        // العادية بالضبط الآن، بنفس comboId (لا "كمية" لهدايا الحظ، العدد الحقيقي = الوحدات
+        // المُعالَجة فعلياً وحدها)
+        if (io) emitGiftSent(io, { roomId: cleanRoomId, sender, receivers: [receiver], gift, qty: results.length, comboKey: comboId });
     }
     if (!io) return;
     results.forEach(r => {

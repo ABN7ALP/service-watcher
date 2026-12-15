@@ -10702,6 +10702,9 @@ function showXpGainAnimation(amount) {
                 fromUsername: data.sender?.username, toUsername: data.receivers?.length > 1 ? `${data.receivers.length} مقاعد` : (data.receivers?.[0]?.username || ''),
                 giftName: data.gift?.name, giftIcon: null, giftImage: data.gift?.image, quantity: data.qty, comboId: data.comboKey
             });
+            // ✅ بند 2: نفس الشريط الجانبي (يسار الشاشة) يظهر لبقية المشاهدين أيضاً، مُغذّى من
+            // هذا الحدث المُجمَّع بالضبط — راجع gfxFeedShowOrBump أعلاه
+            gfxFeedShowOrBump(data.comboKey || `${data.sender?.id}:${data.gift?.id}`, data.gift, data.sender?.username, data.qty);
         }
         roomGiftStage.handleGiftSent(data);
     });
@@ -18232,6 +18235,48 @@ function gfxHideSideBanner() {
     gfxSideBannerEl = null;
     el.classList.add('out');
     setTimeout(() => el.remove(), 400);
+}
+
+// ✅ طلب صريح (بند 2 — تعليق المنسِّق): "Other users see it from the server events (with
+// batching, numbers jump smoothly upward, never backwards)" — نفس تصميم الشريط أعلاه، لكن
+// لبقية المشاهدين (لا المُرسِل، له نسخته المتفائلة أعلاه) مُغذّى حصراً من حدث السيرفر المُجمَّع
+// 'gift:sent' (مُرسَل للهدايا العادية وهدايا الحظ معاً الآن — راجع emitGiftSent بـgiftController)،
+// فالعدّاد يصعد فقط دفعة بعد دفعة (qty بكل حدث = إضافة جديدة فقط، لا إجمالي يُعاد إرساله) — لا
+// يمكن أن يتراجع للخلف أبداً. مفاتيح الخريطة comboKey (أو sender+gift لو غاب) تُكدَّس عمودياً
+// بترتيب الظهور، وتُزال تلقائياً بعد 3 ثوانٍ سكون (آخر دفعة وصلت) بانتهاء الكومبو ضمنياً — لا
+// حدث "انتهى" صريح من السيرفر لهذا المسار أصلاً
+const gfxFeedBanners = new Map();
+const GFX_FEED_HIDE_MS = 3000;
+function gfxFeedShowOrBump(key, gift, senderUsername, deltaQty) {
+    if (!key || !(deltaQty > 0)) return;
+    let entry = gfxFeedBanners.get(key);
+    if (!entry) {
+        const slot = gfxFeedBanners.size;
+        const el = document.createElement('div');
+        el.className = 'gfx-side-banner gfx-side-banner-feed';
+        el.style.top = `calc(92px + ${slot} * 50px)`;
+        el.innerHTML = `
+            <span class="gfx-side-gift">${giftEmojiOrImgHTML(gift, 20)}</span>
+            <span class="gfx-side-txt"><b>${escapeHtml(senderUsername || '')}</b><span class="gfx-side-sub">أرسل ${escapeHtml(gift?.name || 'هدية')}</span></span>
+            <span class="gfx-side-x">×0</span>
+        `;
+        document.body.appendChild(el);
+        wireGiftImgFallbacks(el);
+        entry = { el, count: 0, slot, hideTimer: null };
+        gfxFeedBanners.set(key, entry);
+    }
+    entry.count += deltaQty;
+    const xEl = entry.el.querySelector('.gfx-side-x');
+    if (xEl) {
+        xEl.textContent = '×' + entry.count.toLocaleString('en-US');
+        xEl.classList.remove('bump'); void xEl.offsetWidth; xEl.classList.add('bump');
+    }
+    clearTimeout(entry.hideTimer);
+    entry.hideTimer = setTimeout(() => {
+        gfxFeedBanners.delete(key);
+        entry.el.classList.add('out');
+        setTimeout(() => entry.el.remove(), 400);
+    }, GFX_FEED_HIDE_MS);
 }
 
 // ✅ جلسة كومبو هدايا حيّة واحدة — تُنشئ كل عناصرها (زر/كنفاس/شريط) وتُفكِّكها بالكامل عند
