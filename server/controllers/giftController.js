@@ -570,31 +570,10 @@ async function broadcastSupportLevelUpdate(io, userId, kind, delta) {
 }
 exports.broadcastSupportLevelUpdate = broadcastSupportLevelUpdate;
 
-// ✅ حماية بسيطة من إرسال الهدايا بمعدل غير طبيعي (استدعاء الـ API مباشرة بمعزل عن الواجهة)
-// ملاحظة: هذا حل مناسب لخادم واحد (single instance). عند التوسع لعدة خوادم لاحقاً يفضل نقل هذا لـ Redis
-const giftRateMap = new Map(); // userId -> [timestamps]
-const GIFT_RATE_WINDOW_MS = 2000;
-// ✅ رُفعت من 12 إلى 20: أقصى تسارع طبيعي من واجهة الإرسال السريع (ضغط مستمر) يصل تقريباً
-// لـ14 نداء/ثانيتين عند أعلى سرعة — رقم أقل من ذلك كان يعطّل استخدامات شرعية عادية بلا داعٍ
-const GIFT_RATE_MAX_REQUESTS = 20;
-
-function isGiftRateLimited(userId) {
-    const now = Date.now();
-    const key = userId.toString();
-    const timestamps = (giftRateMap.get(key) || []).filter(t => now - t < GIFT_RATE_WINDOW_MS);
-    timestamps.push(now);
-    giftRateMap.set(key, timestamps);
-    return timestamps.length > GIFT_RATE_MAX_REQUESTS;
-}
-
-setInterval(() => {
-    const now = Date.now();
-    for (const [key, timestamps] of giftRateMap.entries()) {
-        const filtered = timestamps.filter(t => now - t < GIFT_RATE_WINDOW_MS);
-        if (filtered.length === 0) giftRateMap.delete(key);
-        else giftRateMap.set(key, filtered);
-    }
-}, 30 * 1000);
+// ✅ fix/gift-send-batching: سلّة رموز مشتركة بين كل مسارات إرسال الهدايا (REST هنا +
+// gift:combo بالسوكيت + /lucky/send) — راجع giftRateLimiter.js. تحل محل النافذة المنزلقة
+// القديمة لكل مسار على حدة (كانت تحجب دفعات كومبو شرعية بعدّادات منفصلة لا تعرف ببعضها)
+const { isGiftSendRateLimited: isGiftRateLimited } = require('../utils/giftRateLimiter');
 
 // ✅ طلب صريح (هدايا v2): ترتيب الفئات الثابت بالواجهة — شائعة←مميزة←ملحمية←أسطورية←مخصّصة.
 // فئة مستقبلية غير معروفة (لن تحدث فعلياً طالما enum النموذج محدود بهذي الخمسة) تسقط بأمان
@@ -1025,7 +1004,9 @@ async function prepareGiftComboSend({ senderId, giftId, quantity, taps = 1, reci
     if (!ALLOWED_COMBO_QTY.has(qty)) {
         throw Object.assign(new Error('كمية غير صالحة'), { code: 'BAD_QTY' });
     }
-    const tapCount = Math.max(1, Math.min(parseInt(taps) || 1, 60));
+    // ✅ fix/gift-send-batching: رُفعت من 60 إلى 200 (طلب صريح — سقف معقول لكل دفعة واحدة، كافٍ
+    // حتى لأطول نافذة تجميع ممكنة أثناء ضغط مستمر سريع جداً دون إرهاق المعاملة)
+    const tapCount = Math.max(1, Math.min(parseInt(taps) || 1, 200));
 
     let seatFilteredRecipientIds;
     let cleanRoomId = null;
@@ -1414,6 +1395,19 @@ exports.settleGiftComboClaim = settleGiftComboClaim;
 async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, quantity, taps, recipientIds, roomId, audience, io }) {
     const GiftComboTx = require('../models/GiftComboTx');
 
+    // 🛡️ fix/gift-send-batching: هدايا الحظ لها محرّك إرسال مختلف جذرياً (qty سحبة RNG مستقلة
+    // لكل وحدة، لا "ضرب كمية ثابتة × ضغطات") — تُكتشَف هنا مبكراً (قراءة خفيفة فقط) وتُحوَّل
+    // لمسارها الخاص قبل أي من منطق prepareGiftComboSend العادي (الذي يفترض جدول الكميات
+    // الثابت ALLOWED_COMBO_QTY، لا يصلح لهدايا الحظ إطلاقاً). نفس طابور enqueueGiftCombo لكل
+    // مُرسِل يُسلسِل الاثنين معاً فعلياً (استدعاء settleGiftComboClaim الخارجي واحد لكليهما)
+    // 🐛 إصلاح: select كان يقتصر على lucky/isActive فقط — price/discountedPrice/name
+    // (تحتاجهما prepareLuckyComboSend لحساب السعر وrunLuckyComboSideEffects للبث) كانت
+    // undefined دوماً، فكل وحدة تفشل فوراً بـ"amount يجب أن يكون عدداً صحيحاً موجباً"
+    const earlyGift = await Gift.findById(giftId).select('lucky isActive price discountedPrice name');
+    if (earlyGift && earlyGift.isActive && earlyGift.lucky && earlyGift.lucky.tier) {
+        return settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift: earlyGift, taps, recipientIds, roomId });
+    }
+
     // 🛡️ إصلاح جذري: التحضير (فحص الغرفة/المستلمين/الهدية، حساب التكلفة) قراءات بحتة الآن —
     // تُنفَّذ قبل بدء أي معاملة إطلاقاً (راجع تعليق prepareGiftComboSend الكامل)
     const prepared = await prepareGiftComboSend({ senderId, giftId, quantity, taps, recipientIds, roomId, audience, io });
@@ -1484,6 +1478,165 @@ async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, 
     prepared.sender.coins = updatedSender.coins;
     return { duplicate: false, reserved: { ...prepared, postedEntries } };
 }
+
+// =====================================================
+// 🛡️ fix/gift-send-batching: مسار دفعة هدايا الحظ عبر gift:combo — "taps" هنا هو عدد سحبات
+// RNG المستقلة المطلوبة بهذي الدفعة (لا ضرب كمية ثابتة × تكرار كالهدايا العادية؛ هدايا الحظ
+// ليس لها مفهوم "كمية" إطلاقاً، كل وحدة سحبة مستقلة فعلياً). مستلم واحد فقط (recipientIds
+// بعنصر واحد بالضبط) — لا بثّ جماعي/جمهور لهدايا الحظ. نفس تصميم prepareGiftComboSend تماماً:
+// كل القراءات (تحقق العمر 18+/الحظر/الغرفة/الإعدادات) تُنفَّذ قبل أي معاملة
+// =====================================================
+async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
+    const receiverId = (Array.isArray(recipientIds) && recipientIds.length === 1) ? String(recipientIds[0]) : null;
+    if (!receiverId) {
+        throw Object.assign(new Error('هدايا الحظ لمستلم واحد فقط'), { code: 'NO_RECIPIENTS' });
+    }
+    if (receiverId === senderId.toString()) {
+        throw Object.assign(new Error('لا يمكنك إرسال هدية لنفسك'), { code: 'NO_RECIPIENTS' });
+    }
+
+    const [sender, receiver] = await Promise.all([
+        User.findById(senderId).select('username profileImage socketId birthDate blockedUsers coins balance'),
+        User.findById(receiverId).select('username profileImage socketId blockedUsers isBot')
+    ]);
+    if (!sender) throw Object.assign(new Error('يرجى تسجيل الدخول من جديد'), { code: 'NO_SENDER' });
+    if (!receiver) throw Object.assign(new Error('المستخدم غير موجود'), { code: 'NO_RECIPIENTS' });
+    if (receiver.isBot) throw Object.assign(new Error('لا يمكنك إرسال هدية لهذا الحساب'), { code: 'NO_RECIPIENTS' });
+
+    const { computeAge } = require('../utils/luckyGiftUnit');
+    const senderAge = computeAge(sender.birthDate);
+    if (senderAge === null || senderAge < 18) {
+        throw Object.assign(new Error('هدايا الحظ متاحة لمن أتم 18 عاماً فقط'), { code: 'AGE_GATE' });
+    }
+
+    const senderBlocked = (sender.blockedUsers || []).map(id => id.toString());
+    const receiverBlocked = (receiver.blockedUsers || []).map(id => id.toString());
+    if (senderBlocked.includes(receiverId) || receiverBlocked.includes(senderId.toString())) {
+        throw Object.assign(new Error('لا يمكنك إرسال هدية لهذا المستخدم'), { code: 'NO_RECIPIENTS' });
+    }
+
+    const tier = gift.lucky.tier;
+    const SystemSettings = require('../models/SystemSettings');
+    const settings = await SystemSettings.getSettings();
+    const cfg = settings.luckyGiftTiers && settings.luckyGiftTiers[tier];
+    if (!cfg) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
+
+    const price = gift.discountedPrice || gift.price;
+    const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
+    const room = cleanRoomId ? await VoiceRoom.findById(cleanRoomId).select('host') : null;
+    const roomOwnerId = (room && room.host && room.host.toString() !== receiverId && room.host.toString() !== senderId.toString())
+        ? room.host.toString() : null;
+    const linked = await linkageService.areLinked(senderId, receiverId);
+
+    return { sender, receiver, receiverId, tier, cfg, price, cleanRoomId, roomOwnerId, linked, gift };
+}
+
+// ✅ نفس طابور enqueueGiftCombo لكل مُرسِل (راجع settleGiftComboClaim) — يُستدعى من داخله فقط
+// عبر فرع الاكتشاف المبكر بـsettleGiftComboClaimInner أعلاه، لا مباشرة من socketService.js
+async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, recipientIds, roomId }) {
+    const GiftComboTx = require('../models/GiftComboTx');
+    const { applyLuckyUnit } = require('../utils/luckyGiftUnit');
+
+    // 🛡️ قراءات بحتة قبل أي معاملة — نفس فلسفة prepareGiftComboSend العادية بالضبط
+    const prepared = await prepareLuckyComboSend({ senderId, gift, recipientIds, roomId });
+
+    const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
+    const session = await mongoose.startSession();
+    let claim, txError, updatedSender, processedQty, results;
+    try {
+        await session.withTransaction(async () => {
+            // 🐛 إصلاح جذري: processedQty/results يجب أن يُصفَّرا هنا بالضبط، داخل نص المعاملة —
+            // session.withTransaction يُعيد تنفيذ هذا الـcallback بالكامل من الصفر تلقائياً عند
+            // أي TransientTransactionError (تعارض كتابة عابر)، لكن متغيّرات بنطاق خارجي لا
+            // تُصفَّر بين المحاولات. إن بقيا مُعرَّفين خارج الـcallback، محاولة فاشلة (كتابتها
+            // مُتراجَع عنها فعلياً) تزيد processedQty/results رغم ذلك، فتُحتسَب وحدات "مُعالَجة"
+            // أكثر من الموجودة فعلياً بالقاعدة عند نجاح المحاولة التالية — هذا بالضبط ما لاحظه
+            // المالك: عدّاد الكومبو يتجاوز عدد الهدايا/السحبات المُسجَّلة فعلياً
+            processedQty = 0;
+            results = [];
+            try {
+                const created = await GiftComboTx.create([{ key, sender: senderId, comboId, seq, balanceAfter: 0 }], { session });
+                claim = created[0];
+            } catch (claimError) {
+                if (claimError && claimError.code === 11000) {
+                    throw Object.assign(new Error('duplicate seq'), { code: 'DUPLICATE_SEQ' });
+                }
+                throw claimError;
+            }
+
+            // ✅ "دفع جزئي بقدر المستطاع" (طلب صريح): كل وحدة خصم+سحبة مستقلة بنفس المعاملة —
+            // أول وحدة يفشل خصمها (رصيد غير كافٍ) توقف الحلقة فقط، لا تُسقِط ما نجح قبلها فعلاً
+            // (كله ضمن نفس المعاملة الذرّية، فالوحدات الناجحة تبقى ملتزمة سوياً دفعة واحدة)
+            for (let i = 0; i < qtyRequested; i++) {
+                let unitOutcome;
+                try {
+                    unitOutcome = await applyLuckyUnit({
+                        senderId, receiverId: prepared.receiverId, roomOwnerId: prepared.roomOwnerId,
+                        tier: prepared.tier, cfg: prepared.cfg, price: prepared.price, linked: prepared.linked,
+                        session, gift: prepared.gift, roomId: prepared.cleanRoomId
+                    });
+                } catch (unitError) {
+                    if (unitError.code === 'INSUFFICIENT_FUNDS') break;
+                    throw unitError;
+                }
+                results.push({
+                    multiplier: unitOutcome.paidMultiplier, winAmount: unitOutcome.winAmount,
+                    downgraded: unitOutcome.paidMultiplier !== unitOutcome.drawnMultiplier
+                });
+                processedQty++;
+            }
+
+            updatedSender = await User.findById(senderId).select('coins balance').session(session);
+            claim.balanceAfter = updatedSender.coins;
+            claim.resultPayload = { processedQty, qtyRequested, results };
+            await claim.save({ session });
+        });
+    } catch (e) {
+        txError = e;
+    } finally {
+        await session.endSession();
+    }
+
+    if (txError) {
+        if (txError.code === 'DUPLICATE_SEQ') {
+            const existing = await GiftComboTx.findOne({ key }).select('balanceAfter resultPayload').lean();
+            const payload = (existing && existing.resultPayload) || { processedQty: 0, qtyRequested, results: [] };
+            return { duplicate: true, lucky: true, balanceAfter: existing ? existing.balanceAfter : 0, ...payload };
+        }
+        throw txError;
+    }
+
+    prepared.sender.coins = updatedSender.coins;
+    prepared.sender.balance = updatedSender.balance;
+    return {
+        duplicate: false, lucky: true, balanceAfter: updatedSender.coins,
+        processedQty, qtyRequested, results, prepared
+    };
+}
+
+// ✅ أثر جانبي best-effort بعد التزام دفعة حظ — بثّ الرصيد للمرسل + إعلان الغرفة/الجمهور لكل
+// وحدة مؤهّلة (×10 فصاعداً) بنفس تدرّج sendLuckyGift الفردي بالضبط، وحدة بوحدة بترتيب حدوثها
+// الحقيقي. بلا خبرة/نقاط نادي معجبين (مسار هدايا الحظ مستقل عن تلك الأنظمة بتصميمه الأصلي)
+async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results }) {
+    const { sender, receiver, receiverId, gift, tier, cleanRoomId } = prepared;
+    if (sender.socketId && io) {
+        io.to(sender.socketId).emit('balanceUpdate', { newBalance: sender.balance, newCoins: balanceAfter });
+    }
+    if (!io) return;
+    results.forEach(r => {
+        if (r.multiplier < 10) return;
+        const payload = {
+            giftId: gift._id, giftName: gift.name, tier,
+            senderId: sender._id, senderUsername: sender.username,
+            receiverId, receiverUsername: receiver.username,
+            multiplier: r.multiplier, winAmount: r.winAmount, downgraded: r.downgraded,
+            roomId: cleanRoomId
+        };
+        if (cleanRoomId) io.to(`room-chat-${cleanRoomId}`).emit('luckyGift:roomResult', payload);
+        if (r.multiplier >= 500) io.emit('luckyGift:jackpot', payload);
+    });
+}
+exports.runLuckyComboSideEffects = runLuckyComboSideEffects;
 
 // =====================================================
 // ✅ إرسال هدية لعدّة مستلمين دفعة واحدة (غرفة/دردشة خاصة) — الآن غلاف HTTP رقيق فقط حول

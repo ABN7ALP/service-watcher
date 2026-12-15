@@ -169,8 +169,9 @@
         const cleanup = () => fx.remove();
 
         if (m === 0) {
-            fx.innerHTML = `<div class="lucky-fx-float lucky-fx-zero">حظ أوفر 🍀</div>`;
-            setTimeout(cleanup, 1300);
+            // 🛡️ fix/gift-send-batching (طلب صريح): لا نص "حظ أوفر" عند ×0 بعد الآن — صمت بصري
+            // تام (لا عنصر DOM، لا تأخير تنظيف) بدل مضايقة المستخدم بعدم ربح كل مرة لا يربح بها
+            cleanup();
             return;
         }
         if (m <= 5) {
@@ -277,8 +278,47 @@
         setTimeout(() => el.remove(), 6200);
     }
 
+    // 🛡️ fix/gift-send-batching: نتائج دفعة gift:combo الواحدة (qty سحبة مستقلة قد تصل خلال
+    // ack واحد عند تجميع عدة ضغطات) — كل وحدة ×10 فأكثر تأخذ مؤثرها المستقل بترتيب حدوثها
+    // الحقيقي (نفس showResultEffect)، وكل الوحدات الصغيرة (<×10، شاملة ×0 الصامتة الآن) تُدمَج
+    // بمؤثر واحد فقط: شرر عملات + "+N" إجمالي لمجموع ربحها معاً — لا عشرات المؤثرات المتراكبة
+    // لضغطة واحدة سريعة. طلب صريح: لا نص "حظ أوفر" هنا أيضاً لو كان مجموع الربح صفراً
+    function showBatchResultEffect(container, results) {
+        if (!container || !Array.isArray(results) || results.length === 0) return;
+        const big = results.filter(r => (r.multiplier ?? 0) >= 10);
+        const small = results.filter(r => (r.multiplier ?? 0) < 10);
+        big.forEach((r, i) => setTimeout(() => showResultEffect(container, r), i * 150));
+        if (small.length === 0) return;
+        setTimeout(() => showMergedSmallEffect(container, small), big.length * 150);
+    }
+
+    function showMergedSmallEffect(container, smallResults) {
+        const totalWin = smallResults.reduce((sum, r) => sum + (r.winAmount || 0), 0);
+        if (totalWin <= 0) return; // ✅ لا شيء مرئي لدفعة لم تربح شيئاً — بلا نص "حظ أوفر"
+        playLuckySound(Math.max(...smallResults.map(r => r.multiplier || 0)));
+        const fx = document.createElement('div');
+        fx.className = 'lucky-fx-layer';
+        container.appendChild(fx);
+        const cleanup = () => fx.remove();
+        const t = getFxFlyTarget();
+        const el = document.createElement('div');
+        el.className = 'lucky-fx-float';
+        el.innerHTML = `<bdi dir="ltr">+${totalWin.toLocaleString('en-US')} 🪙</bdi>`;
+        if (t) {
+            el.style.left = t.startX + 'px';
+            el.style.top = t.startY + 'px';
+            el.style.setProperty('--dx', (t.targetX - t.startX) + 'px');
+            el.style.setProperty('--dy', (t.targetY - t.startY) + 'px');
+        } else {
+            el.classList.add('lucky-fx-float-fallback');
+        }
+        fx.appendChild(el);
+        flyCoinsToTarget(Math.min(5, Math.max(1, smallResults.length)));
+        setTimeout(cleanup, 1300);
+    }
+
     window.LuckyGiftUI = {
-        bannerHTML, wireBannerControls, openRulesSheet, showResultEffect,
+        bannerHTML, wireBannerControls, openRulesSheet, showResultEffect, showBatchResultEffect,
         appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound, flyCoinsToTarget
     };
 })();

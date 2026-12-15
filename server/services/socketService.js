@@ -147,16 +147,11 @@ function withUserSeatLock(userId, fn) {
 // (idempotency عبر "حجز الفتحة" أولاً، لا فحص-ثم-تنفيذ) الذي يُغلق التسابق النظري الوحيد
 // المتبقي (طلبان بنفس comboId+seq بالضبط) دون أي قفل تطبيقي
 
-// 🛡️ إصلاح جذري (الموثوقية والسرعة — "يجب أن يسمح محدّد المعدّل بهذا النمط"): العميل الجديد
-// بعمق أنبوب 1 (pipeline depth 1) يُرسل دفعة جديدة فور استلام ack الدفعة السابقة مباشرة — لا
-// فاصل 250ms ثابت بعد الآن. مع ack سريع (<300ms مستهدف)، هذا يعني رسالة gift:combo واحدة
-// تقريباً كل جولة ذهاب-إياب شبكة، قد تصل لـ15-20 رسالة/ثانية فعلياً بشبكة سريعة (نفس تردد
-// اختبار الحمل: 20 ضغطة/ثانية). السقف القديم (16 لكل 2 ثانية = 8/ث) كان سيُحجِّم هذا النمط
-// الطبيعي الجديد خطأً كأنه إغراق. سقف أسخى الآن (60 لكل 2 ثانية = 30/ث) يتسع لهذا الاستخدام
-// الحقيقي بهامش واضح، ويبقى يمنع عميلاً مُعدَّلاً من إرسال غير مُجمَّع إطلاقاً (مئات/ثانية)
-const giftComboRateMap = new Map();
-const GIFT_COMBO_RATE_WINDOW_MS = 2000;
-const GIFT_COMBO_RATE_MAX = 60;
+// 🛡️ fix/gift-send-batching: سلّة رموز واحدة مشتركة مع كل مسارات REST لإرسال الهدايا
+// (giftController.js /send, /send-batch, /lucky/send — راجع giftRateLimiter.js) بدل نافذة
+// منزلقة منفصلة هنا بلا علاقة بتلك — عدّادان مستقلان كانا يحجبان نفس المستخدم بترتيب مختلف
+// بلا داعٍ. اندفاع 20 طلباً، تعافي 8 طلبات/ثانية (أعلى بكثير من الـ4-5 طلب/ثانية التي يصلها
+// التجميع الحالي بالعميل حتى بأسرع ضغط مستمر فعلي — راجع createComboSender)
 
 // ✅ طلب صريح (الموثوقية والسرعة): قياسات زمن الـack (من استلام الرسالة حتى إرسال ack الناجح)
 // خلف علم DEBUG_GIFTS فقط — صفر تكلفة إضافية إنتاجياً إن لم يُفعَّل. نافذة متدحرجة بالذاكرة
@@ -182,22 +177,10 @@ if (DEBUG_GIFTS) {
         console.log(`[DEBUG_GIFTS] gift:combo ack latency — p50=${percentile(giftAckTimings, 50).toFixed(1)}ms p95=${percentile(giftAckTimings, 95).toFixed(1)}ms (n=${giftAckTimings.length})`);
     }, 10000);
 }
+const { isGiftSendRateLimited } = require('../utils/giftRateLimiter');
 function isGiftComboRateLimited(userId) {
-    const now = Date.now();
-    const key = userId.toString();
-    const timestamps = (giftComboRateMap.get(key) || []).filter(t => now - t < GIFT_COMBO_RATE_WINDOW_MS);
-    timestamps.push(now);
-    giftComboRateMap.set(key, timestamps);
-    return timestamps.length > GIFT_COMBO_RATE_MAX;
+    return isGiftSendRateLimited(userId);
 }
-setInterval(() => {
-    const now = Date.now();
-    for (const [key, timestamps] of giftComboRateMap.entries()) {
-        const filtered = timestamps.filter(t => now - t < GIFT_COMBO_RATE_WINDOW_MS);
-        if (filtered.length === 0) giftComboRateMap.delete(key);
-        else giftComboRateMap.set(key, filtered);
-    }
-}, 30 * 1000);
 
 // =================================================
 // ✅ معارك PK بين غرفتين — منطق التحدي/البدء/الإنهاء بالكامل هنا (نفس أسلوب التحديات
@@ -3084,15 +3067,32 @@ socket.on('refreshBlockData', async () => {
                 if (!Number.isInteger(seq) || seq < 1 || seq > 1000000) {
                     return ack({ ok: false, code: 'BAD_SEQ' });
                 }
-                if (!Number.isInteger(taps) || taps < 1 || taps > 60) {
+                if (!Number.isInteger(taps) || taps < 1 || taps > 200) {
                     return ack({ ok: false, code: 'BAD_TAPS' });
                 }
 
-                const { settleGiftComboClaim, runGiftComboSideEffects } = require('../controllers/giftController');
+                const { settleGiftComboClaim, runGiftComboSideEffects, runLuckyComboSideEffects } = require('../controllers/giftController');
                 const key = `${socket.user._id}:${comboId}:${seq}`;
                 const outcome = await settleGiftComboClaim({
                     key, senderId: socket.user._id, comboId, seq, giftId, quantity, taps, recipientIds, roomId, audience, io
                 });
+
+                // 🛡️ fix/gift-send-batching: دفعة هدايا حظ (lucky:true) — شكل ack مختلف تماماً
+                // (processedQty/qtyRequested/results، لا balanceAfter من كمية ثابتة) وأثر جانبي
+                // مختلف (بثّ لكل وحدة مؤهّلة، لا تجربة/نقاط نادي معجبين)
+                if (outcome.lucky) {
+                    if (outcome.duplicate) {
+                        return ack({ ok: true, seq, lucky: true, balanceAfter: outcome.balanceAfter, processedQty: outcome.processedQty, qtyRequested: outcome.qtyRequested, results: outcome.results });
+                    }
+                    ack({ ok: true, seq, lucky: true, balanceAfter: outcome.balanceAfter, processedQty: outcome.processedQty, qtyRequested: outcome.qtyRequested, results: outcome.results });
+                    if (DEBUG_GIFTS) recordGiftAckTiming(Number(process.hrtime.bigint() - t0) / 1e6);
+                    setImmediate(() => {
+                        runLuckyComboSideEffects({ io, prepared: outcome.prepared, balanceAfter: outcome.balanceAfter, results: outcome.results }).catch(sideEffectError => {
+                            console.error('[LUCKY COMBO] side effects failed (ack already sent, deduct already committed):', sideEffectError);
+                        });
+                    });
+                    return;
+                }
 
                 if (outcome.duplicate) {
                     return ack({ ok: true, seq, balanceAfter: outcome.balanceAfter });
