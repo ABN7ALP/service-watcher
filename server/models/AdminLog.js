@@ -4,7 +4,7 @@ const adminLogSchema = new mongoose.Schema({
   admin: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
-    required: true
+    required: false // 🛡️ feat/lucky-integrity-jackpot: null لتنبيه مُنشأ تلقائياً بالنظام (لا إداري نفَّذه)، كإيقاف فئة حظ عند نفاد الاحتياطي
   },
   action: {
     type: String,
@@ -60,7 +60,14 @@ const adminLogSchema = new mongoose.Schema({
       // ✅ feat/announcement-popups: نوافذ الإعلانات المنبثقة (لوحة الإدارة — إنشاء/تحديث/حذف)
       'create_announcement_popup',
       'update_announcement_popup',
-      'delete_announcement_popup'
+      'delete_announcement_popup',
+      // 🛡️ feat/lucky-integrity-jackpot: مفقودة من هذا enum منذ feat/lucky-gifts الأصلية —
+      // AdminLog.logAction تبتلع خطأ validation بصمت (راجع تعليقها)، فكل تعديل سابق على فئات/صندوق
+      // هدايا الحظ لم يُسجَّل فعلياً بالقاعدة رغم نجاحه. تُضاف هنا لأن هذا الإصلاح يمسّ نفس المسار مباشرة
+      'seed_lucky_gift_pool',
+      'create_lucky_odds_version',
+      'lucky_tier_auto_paused',
+      'lucky_tier_resume'
     ]
   },
   targetUser: {

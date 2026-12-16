@@ -23,18 +23,19 @@ function computeAge(birthDate) {
  * سجلّ LuckyGiftLog، وحصص المضيف/الوكالة وربح الحظ. كل شيء عبر walletService.post ضمن
  * session المستدعي فقط — لا معاملة خاصة بها هنا.
  */
-async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, cfg, price, linked, session, gift, roomId }) {
+async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, oddsTable, price, linked, session, gift, roomId, batchId }) {
     const LuckyGiftLog = require('../models/LuckyGiftLog');
 
     const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(senderId, price, session);
-    const drawResult = await drawAndReserveWin({
-        tier, odds: cfg.odds, price, perWinCap: cfg.perWinCap, userId: senderId, session
-    });
+    const drawResult = await drawAndReserveWin({ tier, oddsTable, price, userId: senderId, session });
 
     const created = await LuckyGiftLog.create([{
         sender: senderId, receiver: receiverId, gift: gift._id, tier, price,
-        drawnMultiplier: drawResult.drawnMultiplier, paidMultiplier: drawResult.paidMultiplier,
-        winAmount: drawResult.winAmount, room: roomId || null
+        drawnMultiplier: drawResult.multiplier, paidMultiplier: drawResult.multiplier,
+        winAmount: drawResult.winAmount, room: roomId || null,
+        tableVersion: drawResult.tableVersion, serverSeedHash: drawResult.serverSeedHash,
+        clientSeed: drawResult.clientSeed, nonce: drawResult.nonce, roll: drawResult.roll,
+        batchId: batchId || null
     }], { session });
     const luckyLog = created[0];
 
@@ -45,8 +46,8 @@ async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, cfg, pr
 
     // ✅ حصة المضيف: ألماس قابل للسحب لو مصدره مدفوع أو ربح حظ سابق، ترويجي لو مصدره بونص —
     // وكلاهما ترويجي دوماً لحساب مرتبط بالمرسل (نفس منطق buildGiftWalletEntries العادي)
-    const hostFromBonus = Math.round(fromBonus * cfg.hostPct);
-    const hostFromCash = Math.round((fromLucky + fromPaid) * cfg.hostPct);
+    const hostFromBonus = Math.round(fromBonus * oddsTable.hostPct);
+    const hostFromCash = Math.round((fromLucky + fromPaid) * oddsTable.hostPct);
     if (linked) {
         const hostAmount = hostFromBonus + hostFromCash;
         if (hostAmount > 0) entries.push({ user: receiverId, wallet: 'beans_p', delta: hostAmount, type: 'lucky_host_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:host`, meta: { linked: true } });
@@ -56,8 +57,8 @@ async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, cfg, pr
     }
 
     if (roomOwnerId) {
-        const roomFromBonus = Math.round(fromBonus * cfg.roomPct);
-        const roomFromCash = Math.round((fromLucky + fromPaid) * cfg.roomPct);
+        const roomFromBonus = Math.round(fromBonus * oddsTable.roomPct);
+        const roomFromCash = Math.round((fromLucky + fromPaid) * oddsTable.roomPct);
         if (roomFromCash > 0) entries.push({ user: roomOwnerId, wallet: 'beans_w', delta: roomFromCash, type: 'lucky_room_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:room-w` });
         if (roomFromBonus > 0) entries.push({ user: roomOwnerId, wallet: 'beans_p', delta: roomFromBonus, type: 'lucky_room_share', refType: 'LuckyGiftLog', refId: luckyLog._id, idempotencyKey: `${luckyLog._id}:room-p` });
     }
@@ -70,8 +71,8 @@ async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, cfg, pr
     if (entries.length > 0) await walletService.post(entries, session);
 
     return {
-        drawnMultiplier: drawResult.drawnMultiplier,
-        paidMultiplier: drawResult.paidMultiplier,
+        drawnMultiplier: drawResult.multiplier,
+        paidMultiplier: drawResult.multiplier,
         winAmount: drawResult.winAmount,
         luckyLogId: luckyLog._id
     };

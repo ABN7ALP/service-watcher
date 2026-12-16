@@ -8269,6 +8269,12 @@ async function showSettingsView() {
                 <button class="profile-hub-settings-row" id="settings-help-btn"><i class="fas fa-circle-question text-sky-400"></i><span>المساعدة</span><i class="fas fa-chevron-left profile-hub-chevron"></i></button>
             </div>
 
+            <div class="profile-hub-section-title"><i class="fas fa-dice"></i> هدايا الحظ</div>
+            <div class="profile-hub-settings-list">
+                <button class="profile-hub-settings-row" id="settings-lucky-limit-btn"><i class="fas fa-hand-holding-dollar text-amber-400"></i><span>حد الإنفاق اليومي</span><i class="fas fa-chevron-left profile-hub-chevron"></i></button>
+                <button class="profile-hub-settings-row" id="settings-lucky-verify-btn"><i class="fas fa-magnifying-glass text-amber-400"></i><span>تحقّق من نتائج هدايا الحظ</span><i class="fas fa-chevron-left profile-hub-chevron"></i></button>
+            </div>
+
             <div class="profile-hub-section-title"><i class="fas fa-palette"></i> المظهر والمحتوى</div>
             <div class="profile-hub-settings-list">
                 <button class="profile-hub-settings-row" id="settings-bubble-frames-btn"><i class="fas fa-comment-dots text-purple-400"></i><span>إطارات رسائل الشات العام</span><i class="fas fa-chevron-left profile-hub-chevron"></i></button>
@@ -8291,6 +8297,8 @@ async function showSettingsView() {
     page.addEventListener('click', (e) => { if (e.target.id === 'settings-page') closeSettingsPage(); });
     document.getElementById('settings-back-btn').addEventListener('click', closeSettingsPage);
 
+    document.getElementById('settings-lucky-limit-btn').addEventListener('click', showSettingsLuckyGiftLimitSheet);
+    document.getElementById('settings-lucky-verify-btn').addEventListener('click', () => LuckyGiftUI.openVerifySheet());
     document.getElementById('settings-account-btn').addEventListener('click', showSettingsAccountScreen);
     document.getElementById('settings-performance-btn').addEventListener('click', showSettingsPerformanceSheet);
     document.getElementById('settings-help-btn').addEventListener('click', () => showQuickSupportModal('general', 'الإعدادات'));
@@ -8630,6 +8638,48 @@ function showSettingsPerformanceSheet() {
     });
 }
 
+// 🛡️ بند A7: حد إنفاق يومي اختياري على هدايا الحظ — يمنع الشراء فقط، لا يُصادَر أي ربح
+async function showSettingsLuckyGiftLimitSheet() {
+    document.getElementById('settings-lucky-limit-sheet')?.remove();
+    const modal = document.createElement('div');
+    modal.id = 'settings-lucky-limit-sheet';
+    modal.className = 'fixed inset-0 bg-black/75 z-[335] flex items-end md:items-center justify-center p-3';
+    modal.innerHTML = `
+        <div class="profile-hub-subsheet-card w-full md:max-w-sm">
+            <div class="flex items-center justify-between mb-3">
+                <p class="font-bold text-sm flex items-center gap-2"><i class="fas fa-hand-holding-dollar text-amber-400"></i> حد الإنفاق اليومي على هدايا الحظ</p>
+                <button id="close-settings-lucky-limit" class="profile-hub-icon-btn"><i class="fas fa-times"></i></button>
+            </div>
+            <p class="text-[11px] text-gray-500 mb-3">يمنع إرسال هدايا حظ جديدة بعد تجاوز هذا المبلغ خلال اليوم (بتوقيت UTC). لا يؤثر إطلاقاً على أي ربح سبق وفزت به. اتركه فارغاً لإلغاء الحد.</p>
+            <input type="number" id="settings-lucky-limit-input" class="form-control" placeholder="بلا حد" min="0" style="width:100%;margin-bottom:10px;">
+            <button id="settings-lucky-limit-save" class="profile-hub-settings-row" style="justify-content:center;"><i class="fas fa-check text-emerald-400"></i><span>حفظ</span></button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => { if (e.target.id === 'settings-lucky-limit-sheet') modal.remove(); });
+    document.getElementById('close-settings-lucky-limit').addEventListener('click', () => modal.remove());
+    const input = document.getElementById('settings-lucky-limit-input');
+    const existing = (JSON.parse(localStorage.getItem('user')) || {}).luckyGiftDailyLimit;
+    if (existing != null) input.value = existing;
+    document.getElementById('settings-lucky-limit-save').addEventListener('click', async () => {
+        const raw = input.value.trim();
+        const dailyLimit = raw === '' ? null : Number(raw);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch('/api/gifts/lucky/spend-limit', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ dailyLimit })
+            });
+            const json = await res.json();
+            if (!res.ok || json.status !== 'success') throw new Error(json.message || 'فشل الحفظ');
+            const u = JSON.parse(localStorage.getItem('user')) || {};
+            u.luckyGiftDailyLimit = dailyLimit;
+            localStorage.setItem('user', JSON.stringify(u));
+            showNotification(dailyLimit == null ? 'تم إلغاء الحد اليومي' : 'تم حفظ الحد اليومي', 'success');
+            modal.remove();
+        } catch (e) { showNotification(e.message || 'فشل الحفظ', 'error'); }
+    });
+}
 
 // ✅ بطاقة إطار واحدة بالمتجر — غير المملوك بعد فقط (المملوك فعلياً انتقل كلياً لـ"الصندوق"،
 // طلب صريح لفصل "تصفّح وشراء" عن "إدارة ما أملكه"). معاينة حقيقية بصورة المستخدم الفعلية
@@ -18762,6 +18812,10 @@ function startLuckyComboSession(ctx) {
     layer.className = 'gfx-layer';
     layer.id = 'gfx-layer';
     layer.innerHTML = `
+        <div class="gfx-balance-pill" id="gfx-balance-pill">
+            <span class="gfx-balance-pill-icon">🪙</span>
+            <span class="gfx-balance-pill-amount" id="gfx-balance-pill-amount">0</span>
+        </div>
         <div class="gfx-combo" id="gfx-combo">
             <svg class="gfx-ring" viewBox="0 0 100 100">
                 <circle cx="50" cy="50" r="46" stroke="#ffffff22"></circle>
@@ -18781,6 +18835,40 @@ function startLuckyComboSession(ctx) {
     const ringFg = layer.querySelector('#gfx-ring-fg');
     const RING_C = 2 * Math.PI * 46;
 
+    // 🛡️ بند E: بالونة رصيد فوق زر الكومبو بالضبط — موضعها الرأسي محسوب من rect الزر الحقيقي
+    // (23vw بحد 92px، لا رقم ثابت) فتبقى ملتصقة به مهما تغيّر حجم الشاشة. تُحدَّث عند كل تغيير حجم
+    const pillEl = layer.querySelector('#gfx-balance-pill');
+    const pillAmountEl = layer.querySelector('#gfx-balance-pill-amount');
+    let pillBalance = ((JSON.parse(localStorage.getItem('user')) || {}).coins) || 0;
+    function renderPillPosition() {
+        const r = cbtn.getBoundingClientRect();
+        pillEl.style.bottom = (window.innerHeight - r.top + 10) + 'px';
+    }
+    function renderPillAmount() { pillAmountEl.textContent = Math.max(0, Math.round(pillBalance)).toLocaleString('en-US'); }
+    function floatPillDelta(delta) {
+        const r = pillEl.getBoundingClientRect();
+        const el = document.createElement('span');
+        el.className = 'gfx-balance-floater ' + (delta < 0 ? 'neg' : 'pos');
+        el.style.left = (r.left + r.width / 2 - 14) + 'px';
+        el.style.top = (r.top - 4) + 'px';
+        el.textContent = (delta < 0 ? '−' : '+') + Math.abs(Math.round(delta)).toLocaleString('en-US');
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 900);
+    }
+    function pillTap(cost) { pillBalance -= cost; renderPillAmount(); floatPillDelta(-cost); }
+    function pillWin(amount) {
+        if (amount <= 0) return;
+        pillBalance += amount;
+        renderPillAmount();
+        floatPillDelta(amount);
+        pillEl.classList.add('win-pulse');
+        setTimeout(() => pillEl.classList.remove('win-pulse'), 400);
+    }
+    renderPillAmount();
+    renderPillPosition();
+    const pillResizeObserver = new ResizeObserver(renderPillPosition);
+    pillResizeObserver.observe(document.documentElement);
+
     // 🚀 نفس محرّك الكومبو المُجمَّع المشترك مع الهدايا العادية (راجع createComboSender أعلى
     // الملف) — لا نداء شبكي منتظر لكل ضغطة بعد الآن، دفعة واحدة معلّقة بأي لحظة والضغطات
     // المتراكمة أثناء انتظار ردّها تُرسَل كدفعة تالية فوراً فور وصوله
@@ -18793,6 +18881,9 @@ function startLuckyComboSession(ctx) {
             setHeaderCoinsSilent(balance);
             const results = (res && res.results) || [];
             if (results.length > 0) LuckyGiftUI.showBatchResultEffect(getGiftStageOverlay(), results);
+            pillBalance = balance; // ✅ يزامن أي انحراف (ربح) بالرقم المرجعي من السيرفر مباشرة
+            const totalWinThisAck = results.reduce((sum, r) => sum + (r.winAmount || 0), 0);
+            if (totalWinThisAck > 0) pillWin(totalWinThisAck); else renderPillAmount();
             // ✅ "دفع جزئي بقدر المستطاع" (السيرفر يُرجع processedQty أقل من qtyRequested عند
             // نفاد الرصيد منتصف الدفعة) — نُصحِّح العدّاد المتفائل ونفتح شيت "رصيدك لا يكفي"
             const shortfall = (res && typeof res.qtyRequested === 'number' && typeof res.processedQty === 'number')
@@ -18815,6 +18906,8 @@ function startLuckyComboSession(ctx) {
             revertUser.coins = (revertUser.coins || 0) + cost;
             localStorage.setItem('user', JSON.stringify(revertUser));
             setHeaderCoinsSilent(revertUser.coins);
+            pillBalance = revertUser.coins || 0;
+            renderPillAmount();
             // 🐛 إصلاح جذري (مراجعة المالك): دفعة فاشلة بالكامل (بما فيها RATE_LIMITED الصامتة)
             // كانت تُعيد الرصيد لكن لا تُصحِّح العدّاد المعروض أبداً — فيبقى العدّاد أكبر من
             // عدد الهدايا المُؤكَّدة فعلياً بالخادم. taps هنا هو بالضبط عدد الوحدات بهذي
@@ -18850,6 +18943,7 @@ function startLuckyComboSession(ctx) {
         localUser.coins -= totalCost;
         localStorage.setItem('user', JSON.stringify(localUser));
         setHeaderCoinsSilent(localUser.coins);
+        pillTap(totalCost);
         for (let i = 0; i < qty; i++) comboSender.tap(unitPrice);
         count += qty;
         pendingUnits += qty;
@@ -18903,6 +18997,7 @@ function startLuckyComboSession(ctx) {
         ended = true;
         comboSender.end();
         cancelAnimationFrame(rafId);
+        pillResizeObserver.disconnect();
         layer.remove();
         gfxHideSideBanner();
         if (activeGiftComboSession === session) activeGiftComboSession = null;
@@ -18913,6 +19008,7 @@ function startLuckyComboSession(ctx) {
         ended = true;
         comboSender.end();
         cancelAnimationFrame(rafId);
+        pillResizeObserver.disconnect();
         layer.remove();
         gfxHideSideBanner();
     }

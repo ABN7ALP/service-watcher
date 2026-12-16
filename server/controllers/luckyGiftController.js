@@ -6,12 +6,14 @@ const mongoose = require('mongoose');
 const Gift = require('../models/Gift');
 const User = require('../models/User');
 const VoiceRoom = require('../models/VoiceRoom');
-const SystemSettings = require('../models/SystemSettings');
 const linkageService = require('../utils/linkageService');
 // ✅ fix/gift-send-batching: منطق الوحدة الواحدة (خصم+سحبة+حصص) استُخرج لـluckyGiftUnit.js،
 // يُشاركه الآن هذا المسار الفردي ومسار الدفعة الجديد gift:combo (راجع تعليقها الكامل هناك)
 const { applyLuckyUnit, computeAge } = require('../utils/luckyGiftUnit');
 const { isGiftSendRateLimited } = require('../utils/giftRateLimiter');
+const { getActiveTable } = require('../utils/luckyOddsSeed');
+const { ensureReserveForBatch } = require('../utils/luckyReserve');
+const { enforceDailySpendLimit } = require('../utils/luckySpendLimit');
 
 const LUCKY_TIERS = ['normal', 'medium', 'premium'];
 
@@ -23,17 +25,17 @@ exports.getLuckyGiftRules = async (req, res) => {
         if (!LUCKY_TIERS.includes(tier)) {
             return res.status(400).json({ status: 'fail', message: 'فئة غير صالحة' });
         }
-        const settings = await SystemSettings.getSettings();
-        const cfg = settings.luckyGiftTiers && settings.luckyGiftTiers[tier];
-        if (!cfg) return res.status(404).json({ status: 'fail', message: 'فئة غير مُعدَّة' });
+        const oddsTable = await getActiveTable(tier, 'base');
+        if (!oddsTable) return res.status(404).json({ status: 'fail', message: 'فئة غير مُعدَّة' });
 
         res.status(200).json({
             status: 'success',
             data: {
                 tier,
-                odds: cfg.odds,
-                perWinCap: cfg.perWinCap,
-                hostPct: cfg.hostPct
+                version: oddsTable.version,
+                odds: oddsTable.odds,
+                rtp: oddsTable.rtpPpm / 1_000_000,
+                hostPct: oddsTable.hostPct
             }
         });
     } catch (error) {
@@ -63,7 +65,7 @@ exports.sendLuckyGift = async (req, res) => {
         }
 
         const [sender, receiver, gift] = await Promise.all([
-            User.findById(senderId).select('username profileImage socketId birthDate blockedUsers'),
+            User.findById(senderId).select('username profileImage socketId birthDate blockedUsers luckyGiftDailyLimit'),
             User.findById(receiverId).select('username profileImage socketId blockedUsers isBot'),
             Gift.findById(giftId)
         ]);
@@ -88,9 +90,8 @@ exports.sendLuckyGift = async (req, res) => {
         }
 
         const tier = gift.lucky.tier;
-        const settings = await SystemSettings.getSettings();
-        const cfg = settings.luckyGiftTiers && settings.luckyGiftTiers[tier];
-        if (!cfg) return res.status(500).json({ status: 'fail', message: 'إعدادات فئة الحظ غير متاحة' });
+        const oddsTable = await getActiveTable(tier, 'base');
+        if (!oddsTable) return res.status(500).json({ status: 'fail', message: 'إعدادات فئة الحظ غير متاحة' });
 
         const price = gift.discountedPrice || gift.price;
         const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
@@ -106,13 +107,18 @@ exports.sendLuckyGift = async (req, res) => {
         let drawResult;
         try {
             await session.withTransaction(async () => {
+                await ensureReserveForBatch({ tier, price, qty: 1, oddsTable, session });
+                await enforceDailySpendLimit({ userId: senderId, dailyLimit: sender.luckyGiftDailyLimit, batchCost: price, session });
                 drawResult = await applyLuckyUnit({
-                    senderId, receiverId, roomOwnerId, tier, cfg, price, linked, session, gift, roomId: cleanRoomId
+                    senderId, receiverId, roomOwnerId, tier, oddsTable, price, linked, session, gift, roomId: cleanRoomId
                 });
             });
         } catch (txError) {
             if (txError.code === 'INSUFFICIENT_FUNDS') {
                 return res.status(400).json({ status: 'fail', message: `رصيد الكوينز غير كافٍ (تحتاج ${price} كوينز)` });
+            }
+            if (txError.code === 'RESERVE_TOO_LOW' || txError.code === 'LUCKY_TIER_PAUSED' || txError.code === 'DAILY_SPEND_LIMIT') {
+                return res.status(400).json({ status: 'fail', message: txError.message });
             }
             throw txError;
         } finally {

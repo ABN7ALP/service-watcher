@@ -961,32 +961,76 @@ exports.updateSystemSettings = async (req, res) => {
   }
 };
 
-// ✅ feat/lucky-gifts: تحديث منفصل عن updateSystemSettings العام عمداً — القاعدة التجارية
-// (validateLuckyGiftTiers) أكثر تعقيداً من أي حقل آخر بـallowedFields هناك (تحسب RTP من
-// odds بالكامل)، فتستحق مسارها ورسائل رفضها الواضحة الخاصة بها
+// 🛡️ feat/lucky-integrity-jackpot (بند A2+A3): يستبدل updateLuckyGiftTiers القديمة بالكامل —
+// كل حفظ ينشئ نسخة LuckyOddsVersion جديدة غير قابلة للتعديل (لا يُستبدَل حقل بالمكان) بعد
+// التحقق (ppm=1,000,000، سقف RTP، host+room+RTP≤97٪، سبب إلزامي — راجع luckyOddsValidation.js)
 exports.updateLuckyGiftTiers = async (req, res) => {
   try {
-    const SystemSettings = require('../models/SystemSettings');
+    const LuckyOddsVersion = require('../models/LuckyOddsVersion');
+    const { validateOddsTable } = require('../utils/luckyOddsValidation');
     const { admin } = req;
-    const { tiers } = req.body;
+    const { tier, odds, hostPct, roomPct, poolPct, reason, kind } = req.body;
+    const tableKind = kind === 'luckyHour' ? 'luckyHour' : 'base';
 
+    if (!['normal', 'medium', 'premium'].includes(tier)) {
+      return res.status(400).json({ success: false, message: 'فئة غير صالحة' });
+    }
+
+    let rtp, rtpPpm;
     try {
-      SystemSettings.validateLuckyGiftTiers(tiers);
+      ({ rtp, rtpPpm } = validateOddsTable(tier, { odds, hostPct, roomPct, poolPct, reason }, tableKind));
     } catch (validationError) {
       return res.status(400).json({ success: false, message: validationError.message });
     }
 
-    const settings = await SystemSettings.findOneAndUpdate(
-      { singletonKey: 'main' },
-      { luckyGiftTiers: tiers, updatedBy: admin._id },
-      { new: true, upsert: true }
-    );
-
-    await AdminLog.logAction({
-      admin: admin._id, action: 'update_lucky_gift_tiers', details: tiers, severity: 'warning', ipAddress: req.ip
+    const created = await LuckyOddsVersion.createVersion({
+      tier, kind: tableKind, odds, hostPct: Number(hostPct), roomPct: Number(roomPct), poolPct: Number(poolPct),
+      rtpPpm, reason, createdBy: admin._id
     });
 
-    res.json({ success: true, message: 'تم تحديث فئات هدايا الحظ بنجاح', luckyGiftTiers: settings.luckyGiftTiers });
+    await AdminLog.logAction({
+      admin: admin._id, action: 'create_lucky_odds_version',
+      details: { tier, kind: tableKind, version: created.version, rtp, reason, sha256: created.sha256 },
+      severity: 'warning', ipAddress: req.ip
+    });
+
+    res.json({ success: true, message: `تم إنشاء نسخة جديدة (v${created.version}) لفئة "${tier}"`, table: created });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ✅ سجلّ كل نسخ الاحتمالات (أي tier/kind) — "من/متى/السبب/قبل-بعد" بالمواصفة؛ كل نسخة تحمل
+// كل قيمها بالكامل فـ"قبل/بعد" هو ببساطة مقارنة نسختين متتاليتين من هذا السجلّ
+exports.getLuckyOddsHistory = async (req, res) => {
+  try {
+    const LuckyOddsVersion = require('../models/LuckyOddsVersion');
+    const { tier, kind } = req.query;
+    const filter = {};
+    if (tier) filter.tier = tier;
+    if (kind) filter.kind = kind;
+    const versions = await LuckyOddsVersion.find(filter).sort({ tier: 1, kind: 1, version: -1 })
+      .populate('createdBy', 'username customId').limit(200);
+    res.json({ success: true, versions });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// 🛡️ بند A4: إعادة فتح فئة أوقفها الاحتياطي تلقائياً — يدوي عمداً بعد تدقيق إداري للصندوق
+// (راجع luckyReserve.ensureReserveForBatch)، لا إعادة فتح تلقائية تمنع استنزافاً متكرراً صامتاً
+exports.resumeLuckyGiftTier = async (req, res) => {
+  try {
+    const LuckyGiftPool = require('../models/LuckyGiftPool');
+    const { tier } = req.params;
+    if (!['normal', 'medium', 'premium'].includes(tier)) {
+      return res.status(400).json({ success: false, message: 'فئة غير صالحة' });
+    }
+    const pool = await LuckyGiftPool.findOneAndUpdate(
+      { tier }, { $set: { paused: false, pausedReason: '', pausedAt: null } }, { new: true, upsert: true }
+    );
+    await AdminLog.logAction({ admin: req.admin._id, action: 'lucky_tier_resume', details: { tier }, severity: 'warning', ipAddress: req.ip });
+    res.json({ success: true, message: `تم استئناف فئة "${tier}"`, pool });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1054,13 +1098,17 @@ exports.seedLuckyGiftPool = async (req, res) => {
 // رصيد صندوق كل فئة، وأحدث المكاسب الكبيرة (×10 فأعلى) لمراقبة استنزاف الصندوق
 exports.getLuckyGiftOverview = async (req, res) => {
   try {
-    const SystemSettings = require('../models/SystemSettings');
     const LuckyGiftPool = require('../models/LuckyGiftPool');
     const LuckyGiftLog = require('../models/LuckyGiftLog');
+    const { getActiveTable } = require('../utils/luckyOddsSeed');
+    const { getTierMonitoring } = require('../utils/luckyMonitoring');
 
-    const settings = await SystemSettings.getSettings();
     const tiers = ['normal', 'medium', 'premium'];
-    const pools = await Promise.all(tiers.map((tier) => LuckyGiftPool.getOrCreate(tier)));
+    const [pools, activeTables, monitoring] = await Promise.all([
+      Promise.all(tiers.map((tier) => LuckyGiftPool.getOrCreate(tier))),
+      Promise.all(tiers.map((tier) => getActiveTable(tier, 'base'))),
+      Promise.all(tiers.map((tier) => getTierMonitoring(tier)))
+    ]);
 
     const recentBigWins = await LuckyGiftLog.find({ paidMultiplier: { $gte: 10 } })
       .sort({ createdAt: -1 })
@@ -1070,8 +1118,9 @@ exports.getLuckyGiftOverview = async (req, res) => {
 
     res.json({
       success: true,
-      luckyGiftTiers: settings.luckyGiftTiers,
-      pools: pools.map((p) => ({ tier: p.tier, poolBalance: p.poolBalance })),
+      activeTables,
+      pools: pools.map((p) => ({ tier: p.tier, poolBalance: p.poolBalance, paused: p.paused, pausedReason: p.pausedReason, pausedAt: p.pausedAt })),
+      monitoring,
       recentBigWins: recentBigWins.map((w) => ({
         user: w.sender?.username || '-',
         gift: w.gift?.name || '-',

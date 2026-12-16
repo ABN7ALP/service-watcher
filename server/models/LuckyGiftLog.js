@@ -1,7 +1,10 @@
 const mongoose = require('mongoose');
 
-// ✅ feat/lucky-gifts: سجلّ كل إرسال هدية محظوظة (مستقل عن GiftLog العادي — يحمل حقول القرعة
-// نفسها: المضاعف المسحوب فعلياً، والمضاعف بعد أي تخفيض اضطراري بسبب نفاد الصندوق/السقف اليومي)
+// 🛡️ feat/lucky-integrity-jackpot: سجلّ كل سحبة حظ — يحمل الآن كل مُدخَلات provably-fair
+// (tableVersion/serverSeedHash/clientSeed/nonce/roll) لازمة لاحقاً للتحقّق المستقل (راجع
+// luckyVerifyController.verifyDraw)، لا فقط النتيجة. drawnMultiplier/paidMultiplier متساويان
+// دوماً الآن (لا تخفيض بعد السحب بعد اليوم — راجع luckyGiftEngine.js)؛ أُبقي الحقلان معاً فقط
+// لتوافق العميل القديم الذي يقرأ downgraded = paidMultiplier !== drawnMultiplier
 const luckyGiftLogSchema = new mongoose.Schema({
     sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     receiver: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -9,9 +12,16 @@ const luckyGiftLogSchema = new mongoose.Schema({
     tier: { type: String, enum: ['normal', 'medium', 'premium'], required: true },
     price: { type: Number, required: true },
     drawnMultiplier: { type: Number, required: true },
-    paidMultiplier: { type: Number, required: true }, // ✅ بعد التخفيض لأكبر مضاعف يحتمله الصندوق/السقف
+    paidMultiplier: { type: Number, required: true },
     winAmount: { type: Number, required: true },
-    room: { type: mongoose.Schema.Types.ObjectId, ref: 'VoiceRoom', default: null }
+    room: { type: mongoose.Schema.Types.ObjectId, ref: 'VoiceRoom', default: null },
+    // ✅ provably-fair — راجع provablyFair.js/LuckySeed.js
+    tableVersion: { type: Number, required: true },
+    serverSeedHash: { type: String, required: true },
+    clientSeed: { type: String, required: true },
+    nonce: { type: Number, required: true },
+    roll: { type: Number, required: true }, // [0, 1,000,000)
+    batchId: { type: String, default: null, index: true } // ✅ comboId لربط وحدات نفس دفعة كومبو
 }, { timestamps: true });
 
 luckyGiftLogSchema.index({ sender: 1, createdAt: -1 });

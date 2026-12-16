@@ -7995,6 +7995,30 @@ body.lite-mode *, body.lite-mode *::before, body.lite-mode *::after {
 @keyframes gfxJitter { 25% { transform: translate(1px, -1px); } 50% { transform: translate(-1px, 1px); } 75% { transform: translate(1px, 1px); } }
 .gfx-press { transform: scale(0.92); }
 
+/* 🛡️ feat/lucky-integrity-jackpot (بند E): بالوناية رصيد مباشرة فوق زر كومبو هدايا الحظ —
+   مرتبطة JS (لا CSS وحدها) بموضع .gfx-combo الفعلي (raect) كي تبقى "فوقه بالضبط" مهما تغيّر
+   حجم الشاشة/السلامة الآمنة، بدل تخمين قيمة ثابتة قد تنحرف عن 23vw المحدودة بـ92px كحد أقصى */
+.gfx-balance-pill {
+    position: fixed; z-index: 611; inset-inline-end: 6%; pointer-events: none;
+    display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
+    background: rgba(18, 14, 8, 0.88); border: 1.5px solid #d4a017; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    transition: transform 0.4s cubic-bezier(.34, 1.8, .64, 1), box-shadow 0.4s ease;
+}
+.gfx-balance-pill-icon { font-size: 15px; line-height: 1; }
+.gfx-balance-pill-amount {
+    font-family: 'Baloo Bhaijaan 2', 'Cairo', sans-serif; font-weight: 800; direction: ltr;
+    font-size: 20px; line-height: 1; color: #fde68a; font-variant-numeric: tabular-nums;
+}
+.gfx-balance-pill.win-pulse { transform: scale(1.18); box-shadow: 0 0 22px 4px rgba(253, 230, 138, 0.75), 0 4px 14px rgba(0, 0, 0, 0.35); }
+.gfx-balance-floater {
+    position: fixed; z-index: 612; pointer-events: none; font-weight: 800; direction: ltr;
+    font-family: 'Baloo Bhaijaan 2', 'Cairo', sans-serif; font-size: 14px;
+    animation: gfxBalanceFloat 0.9s ease-out forwards;
+}
+.gfx-balance-floater.neg { color: #f87171; }
+.gfx-balance-floater.pos { color: #4ade80; }
+@keyframes gfxBalanceFloat { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-26px); } }
+
 /* 🐛 مراجعة #163 (الجولة 8): .gfx-mile (الرقم الضخم وسط الشاشة عند الأهداف) أُزيل من app.js —
    كان يكرِّر عدّاد #gfx-combo نفسه؛ الانفجار/الاهتزاز وحدهما يبقيان كردّ الفعل الاحتفالي */
 @keyframes gfxShake { 0% { transform: translate(0, 0); } 25% { transform: translate(-4px, 3px); } 50% { transform: translate(4px, -3px); } 75% { transform: translate(-3px, 2px); } 100% { transform: translate(0, 0); } }
@@ -8344,6 +8368,12 @@ body.gfx-weak-device.in-voice-room .pk__computing {
 .lucky-gift-rules-note { color: #fde68a !important; font-weight: 700; }
 .lucky-gift-rules-error { color: #f87171 !important; }
 .lucky-gift-rules-loading { text-align: center; padding: 24px; color: #a597c4; }
+.lucky-gift-rules-table th { text-align: start; font-size: 11px; color: #a597c4; padding: 4px; }
+.lucky-gift-rules-verify-btn { display: block; width: 100%; margin: 10px 0; padding: 10px; border-radius: 10px; border: 1px solid #fde68a55; background: #2a1d4a; color: #fde68a; font-weight: 700; font-size: 13px; cursor: pointer; }
+.lucky-gift-verify-seed label { display: block; font-size: 12px; color: #a597c4; margin: 8px 0 4px; }
+.lucky-gift-verify-input { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid #33264f; background: #140c26; color: #f4eeff; font-size: 13px; direction: ltr; }
+.lucky-gift-verify-hash { display: block; word-break: break-all; font-size: 11px; background: #140c26; border-radius: 8px; padding: 8px; margin: 4px 0; color: #9ca3af; direction: ltr; }
+#lucky-seed-rotate-result { margin-top: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
     .lucky-fx-float, .lucky-fx-mid, .lucky-fx-jackpot, .lucky-gift-top-room-banner, .lucky-gift-global-marquee span, .lucky-fx-coin { animation-duration: .01ms !important; }

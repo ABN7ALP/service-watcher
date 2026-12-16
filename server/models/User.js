@@ -66,6 +66,9 @@ const userSchema = new mongoose.Schema({
     // أحداث قفل فقط (raja withdrawalPinService.lockOutUser) — كافية لإثبات أي نافذة 24 ساعة
     withdrawalPinHardLocked: { type: Boolean, default: false },
     withdrawalPinLockoutHistory: [{ type: Date }],
+    // 🛡️ feat/lucky-integrity-jackpot (بند A7): سقف إنفاق يومي اختياري على هدايا الحظ، يضبطه
+    // المستخدم نفسه من إعداداته — يحظر الشراء فقط (لا يُسقِط أي ربح مكسوب)، null = بلا سقف
+    luckyGiftDailyLimit: { type: Number, default: null, min: 0 },
     // بعد أي إعادة تعيين/تغيير فعلي للرمز، تُحظَر طلبات السحب لمدة withdrawalPinPostResetBlockHours
     withdrawalBlockedUntil: { type: Date, default: null },
     // المحفظة المحفوظة لصرف السحب (شام كاش) — تغييرها يتطلّب الرمز ويُبقي حظر 48 ساعة على السحب

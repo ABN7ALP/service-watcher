@@ -5,15 +5,16 @@
 // حقيقي بين معاملتين تلمسان نفس وثيقة الصندوق يُسقِط إحداهما فتُعاد (session.withTransaction)
 // بقراءة طرية لرصيد الصندوق — لا الاعتماد على شرط $gte وحده بمعزل عن ضمان التزامن الحقيقي.
 //
-// جدول احتمالات حتمي هنا عمداً (مضاعف واحد بنسبة 100٪ + مضاعف صفر كبديل تخفيض) لعزل سلوك
-// التزامن عن عشوائية القرعة نفسها (المختبَرة بالفعل بـluckyGiftEngine.test.js)
+// جدول احتمالات حتمي هنا عمداً (مضاعف 0 باحتمال ppm=0 + مضاعف 1 باحتمال ppm=1,000,000 كامل)
+// يعزل سلوك التزامن عن عشوائية القرعة نفسها (المختبَرة بالفعل بـprovablyFair.test.js) — أي roll
+// بأي قيمة يقع بالكامل بالشريحة الثانية فالنتيجة ×1 دوماً بصرف النظر عن provably-fair الحقيقي
 const { AsyncLocalStorage } = require('async_hooks');
 const mongoose = require('mongoose');
 const LuckyGiftPool = require('../../models/LuckyGiftPool');
-const LuckyGiftDailyCap = require('../../models/LuckyGiftDailyCap');
+const LuckySeed = require('../../models/LuckySeed');
 const { drawAndReserveWin } = require('../luckyGiftEngine');
 
-const DETERMINISTIC_ODDS = [{ multiplier: 0, probability: 0 }, { multiplier: 1, probability: 100 }];
+const DETERMINISTIC_ODDS_TABLE = { version: 1, odds: [{ multiplier: 0, ppm: 0 }, { multiplier: 1, ppm: 1_000_000 }] };
 
 function chainable(value) {
     const p = Promise.resolve(value);
@@ -23,7 +24,7 @@ function chainable(value) {
 
 const txContext = new AsyncLocalStorage();
 function makeDb() {
-    return { pool: { tier: 'medium', poolBalance: 0 }, caps: new Map(), _locks: new Map() };
+    return { pool: { tier: 'medium', poolBalance: 0 }, seeds: new Map(), _locks: new Map() };
 }
 function recordUndo(ctx, apply) { if (ctx) ctx.undo.push(apply); }
 function acquireLock(db, docId, ctx) {
@@ -45,22 +46,15 @@ function wireMocks(db) {
         return chainable({ ...db.pool });
     });
 
-    jest.spyOn(LuckyGiftDailyCap, 'todayKey').mockReturnValue('2026-01-01');
-    jest.spyOn(LuckyGiftDailyCap, 'getOrCreate').mockImplementation((userId) => {
-        const row = db.caps.get(String(userId)) || { user: userId, totalWin: 0 };
-        return chainable({ ...row });
-    });
-    jest.spyOn(LuckyGiftDailyCap, 'findOneAndUpdate').mockImplementation((filter, update) => {
+    // ✅ provably-fair حقيقي بعدّ nonce لكل مستخدم مستقل — لا يؤثر على النتيجة هنا (جدول حتمي)
+    // لكن يُثبِت أن consumeNonce نفسه ذرّي تحت نفس آلية التضارب/إعادة المحاولة
+    jest.spyOn(LuckySeed, 'consumeNonce').mockImplementation((userId) => {
+        const key = String(userId);
+        const row = db.seeds.get(key) || { nonce: 0 };
         const ctx = txContext.getStore();
-        const key = String(filter.user);
-        acquireLock(db, `cap:${key}`, ctx);
-        const row = db.caps.get(key) || { user: filter.user, totalWin: 0 };
-        if (row.totalWin > filter.totalWin.$lte) return chainable(null);
-        const before = { ...row };
-        recordUndo(ctx, () => { db.caps.set(key, before); });
-        const updated = { ...row, totalWin: row.totalWin + update.$inc.totalWin };
-        db.caps.set(key, updated);
-        return chainable({ ...updated });
+        recordUndo(ctx, () => db.seeds.set(key, row));
+        db.seeds.set(key, { nonce: row.nonce + 1 });
+        return chainable({ serverSeed: 'seed', serverSeedHash: 'hash', clientSeed: 'client', nonce: row.nonce });
     });
 
     jest.spyOn(mongoose, 'startSession').mockImplementation(async () => ({
@@ -92,15 +86,17 @@ describe('drawAndReserveWin — صندوق مشترك بين إرسالات مت
         db.pool.poolBalance = 30; // ✅ يكفي 3 أرباح (ربح واحد = 10 كوينز) بالضبط، لا رابعاً
         wireMocks(db);
 
-        const session = { withTransaction: async (fn) => fn() }; // كل استدعاء يفتح معاملته الحقيقية بالأسفل عبر mongoose.startSession المُموَّه
+        // ✅ جدول حتمي = ربح مضمون 100٪ بكل سحبة — لا تخفيض بعد اليوم (راجع رأس الملف)، فالسحبات
+        // الزائدة عن طاقة الصندوق تُرفَض صراحة (LUCKY_POOL_RACE) بدل أن تُصفَّر بصمت. هذا هو
+        // الضمان الذي يحمي صندوقاً مشتركاً تحت تزامن حقيقي الآن أن ensureReserveForBatch (طبقة
+        // أعلى، مختبَرة بـluckyReserve.test.js) يمنع الوصول لهذه الحالة أصلاً بفحص مسبق قبل الخصم
         const calls = Array.from({ length: 10 }, (_, i) => (async () => {
             const realSession = await mongoose.startSession();
             try {
                 let result;
                 await realSession.withTransaction(async () => {
                     result = await drawAndReserveWin({
-                        tier: 'medium', odds: DETERMINISTIC_ODDS, price: 10,
-                        perWinCap: 1000000, dailyWinCap: 1000000, userId: `u${i}`, session: {}
+                        tier: 'medium', oddsTable: DETERMINISTIC_ODDS_TABLE, price: 10, userId: `u${i}`, session: {}
                     });
                 });
                 return result;
@@ -109,13 +105,16 @@ describe('drawAndReserveWin — صندوق مشترك بين إرسالات مت
             }
         })());
 
-        const results = await Promise.all(calls);
-        const winningCalls = results.filter(r => r.winAmount > 0);
-        const totalPaid = results.reduce((sum, r) => sum + r.winAmount, 0);
+        const settled = await Promise.allSettled(calls);
+        const fulfilled = settled.filter(s => s.status === 'fulfilled').map(s => s.value);
+        const rejected = settled.filter(s => s.status === 'rejected');
+        const totalPaid = fulfilled.reduce((sum, r) => sum + r.winAmount, 0);
 
         expect(totalPaid).toBe(30); // ✅ الصندوق بأكمله استُهلِك، لا أكثر ولا أقل
-        expect(winningCalls).toHaveLength(3); // ✅ 3 أرباح فقط بالضبط، ليس 10
-        expect(winningCalls.every(r => r.paidMultiplier === 1 && r.winAmount === 10)).toBe(true);
+        expect(fulfilled).toHaveLength(3); // ✅ 3 أرباح فقط بالضبط تُلتزَم، ليس 10
+        expect(fulfilled.every(r => r.multiplier === 1 && r.winAmount === 10)).toBe(true);
+        expect(rejected).toHaveLength(7); // ✅ البقية تُرفَض صراحة، لا تُخصَم بصفر ربح بصمت
+        expect(rejected.every(r => r.reason.code === 'LUCKY_POOL_RACE')).toBe(true);
         expect(db.pool.poolBalance).toBe(0); // ✅ لم يصبح سالباً أبداً
     });
 });

@@ -1508,7 +1508,7 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     }
 
     const [sender, receiver] = await Promise.all([
-        User.findById(senderId).select('username profileImage socketId birthDate blockedUsers coins balance'),
+        User.findById(senderId).select('username profileImage socketId birthDate blockedUsers coins balance luckyGiftDailyLimit'),
         User.findById(receiverId).select('username profileImage socketId blockedUsers isBot')
     ]);
     if (!sender) throw Object.assign(new Error('يرجى تسجيل الدخول من جديد'), { code: 'NO_SENDER' });
@@ -1528,10 +1528,9 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     }
 
     const tier = gift.lucky.tier;
-    const SystemSettings = require('../models/SystemSettings');
-    const settings = await SystemSettings.getSettings();
-    const cfg = settings.luckyGiftTiers && settings.luckyGiftTiers[tier];
-    if (!cfg) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
+    const { getActiveTable } = require('../utils/luckyOddsSeed');
+    const oddsTable = await getActiveTable(tier, 'base');
+    if (!oddsTable) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
 
     const price = gift.discountedPrice || gift.price;
     const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
@@ -1540,7 +1539,7 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
         ? room.host.toString() : null;
     const linked = await linkageService.areLinked(senderId, receiverId);
 
-    return { sender, receiver, receiverId, tier, cfg, price, cleanRoomId, roomOwnerId, linked, gift };
+    return { sender, receiver, receiverId, tier, oddsTable, price, cleanRoomId, roomOwnerId, linked, gift };
 }
 
 // ✅ نفس طابور enqueueGiftCombo لكل مُرسِل (راجع settleGiftComboClaim) — يُستدعى من داخله فقط
@@ -1548,6 +1547,8 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
 async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, recipientIds, roomId }) {
     const GiftComboTx = require('../models/GiftComboTx');
     const { applyLuckyUnit } = require('../utils/luckyGiftUnit');
+    const { ensureReserveForBatch } = require('../utils/luckyReserve');
+    const { enforceDailySpendLimit } = require('../utils/luckySpendLimit');
 
     // 🛡️ قراءات بحتة قبل أي معاملة — نفس فلسفة prepareGiftComboSend العادية بالضبط
     const prepared = await prepareLuckyComboSend({ senderId, gift, recipientIds, roomId });
@@ -1576,6 +1577,11 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 throw claimError;
             }
 
+            // 🛡️ بند A4: الضمان الأقصى النظري لكامل الدفعة (qty×price×أعلى مضاعف) يجب أن يحتمله
+            // الصندوق قبل أي خصم لوحدة واحدة — يرفض الدفعة بأكملها هنا، قبل الحلقة، لا بعدها
+            await ensureReserveForBatch({ tier: prepared.tier, price: prepared.price, qty: qtyRequested, oddsTable: prepared.oddsTable, session });
+            await enforceDailySpendLimit({ userId: senderId, dailyLimit: prepared.sender.luckyGiftDailyLimit, batchCost: prepared.price * qtyRequested, session });
+
             // ✅ "دفع جزئي بقدر المستطاع" (طلب صريح): كل وحدة خصم+سحبة مستقلة بنفس المعاملة —
             // أول وحدة يفشل خصمها (رصيد غير كافٍ) توقف الحلقة فقط، لا تُسقِط ما نجح قبلها فعلاً
             // (كله ضمن نفس المعاملة الذرّية، فالوحدات الناجحة تبقى ملتزمة سوياً دفعة واحدة)
@@ -1584,8 +1590,8 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 try {
                     unitOutcome = await applyLuckyUnit({
                         senderId, receiverId: prepared.receiverId, roomOwnerId: prepared.roomOwnerId,
-                        tier: prepared.tier, cfg: prepared.cfg, price: prepared.price, linked: prepared.linked,
-                        session, gift: prepared.gift, roomId: prepared.cleanRoomId
+                        tier: prepared.tier, oddsTable: prepared.oddsTable, price: prepared.price, linked: prepared.linked,
+                        session, gift: prepared.gift, roomId: prepared.cleanRoomId, batchId: comboId
                     });
                 } catch (unitError) {
                     if (unitError.code === 'INSUFFICIENT_FUNDS') break;

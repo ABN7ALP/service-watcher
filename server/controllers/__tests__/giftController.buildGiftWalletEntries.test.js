@@ -192,15 +192,17 @@ describe('buildGiftWalletEntries — ترتيب الإنفاق وتقسيم bean
 // (hostPct + RTP×0.70 ≤ 0.80٪) تضمن ≤0.80$ قابل للسحب لكل 1$ حقيقي — بافتراض نسبة إعادة
 // إهداء وسحب 70% بالمتوسط (نفس افتراض validateLuckyGiftTier الذي يرفض أي حفظ إداري يخالفه)
 describe('القاعدة الذهبية — ≤0.80$ قابل للسحب لكل 1$ حقيقي عبر الربح + إعادة الإهداء', () => {
-    const SystemSettings = require('../../models/SystemSettings');
+    // ✅ feat/lucky-integrity-jackpot: القيم الافتراضية انتقلت من SystemSettings.luckyGiftTiers
+    // (محذوفة) إلى LuckyOddsVersion (ppm صحيح) — راجع luckyOddsSeed.LEGACY_DEFAULTS لنفس
+    // القيم بصيغتها المئوية الأصلية التي يُرحَّل منها تلقائياً
+    const { LEGACY_DEFAULTS } = require('../../utils/luckyOddsSeed');
 
     function computeRtp(odds) {
-        return odds.reduce((sum, o) => sum + o.multiplier * o.probability, 0) / 100;
+        return odds.reduce((sum, [multiplier, probability]) => sum + multiplier * probability, 0) / 100;
     }
 
-    test.each(['normal', 'medium', 'premium'])('فئة %s: hostPct + RTP×0.70 ≤ 0.80 (نفس شرط validateLuckyGiftTier الذي يرفض أي حفظ إداري يخالفه)', (tierKey) => {
-        const defaults = SystemSettings.schema.path('luckyGiftTiers').defaultValue();
-        const cfg = defaults[tierKey];
+    test.each(['normal', 'medium', 'premium'])('فئة %s: hostPct + RTP×0.70 ≤ 0.80 (نفس شرط luckyOddsValidation الذي يرفض أي حفظ إداري يخالفه)', (tierKey) => {
+        const cfg = LEGACY_DEFAULTS[tierKey];
         const rtp = computeRtp(cfg.odds);
         const worstCaseWithdrawablePerPaidDollar = cfg.hostPct + rtp * 0.70;
         expect(worstCaseWithdrawablePerPaidDollar).toBeLessThanOrEqual(0.80 + 1e-9);
