@@ -8004,7 +8004,11 @@ body.lite-mode *, body.lite-mode *::before, body.lite-mode *::after {
     background: rgba(18, 14, 8, 0.88); border: 1.5px solid #d4a017; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
     transition: transform 0.4s cubic-bezier(.34, 1.8, .64, 1), box-shadow 0.4s ease;
 }
-.gfx-balance-pill-icon { font-size: 15px; line-height: 1; }
+/* 🛡️ fix/lucky-txn-batching: كانت 🪙 إيموجي خام بـfont-size ثابت — تُقَصّ فعلياً عند بعض
+   الخطوط/المنصّات (ربع الرمز مفقود، بلاغ المالك) — استُبدلت بنفس أيقونة الكوينز الموحّدة
+   بالتطبيق (coinIconHTML) بصورة PNG حقيقية، فلا قصّ محتمل بخط النظام إطلاقاً */
+.gfx-balance-pill-icon { display: inline-flex; align-items: center; line-height: 1; }
+.gfx-balance-pill-icon .coin-icon-img { display: block; }
 .gfx-balance-pill-amount {
     font-family: 'Baloo Bhaijaan 2', 'Cairo', sans-serif; font-weight: 800; direction: ltr;
     font-size: 20px; line-height: 1; color: #fde68a; font-variant-numeric: tabular-nums;

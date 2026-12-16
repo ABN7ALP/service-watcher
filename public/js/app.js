@@ -8664,8 +8664,13 @@ async function showSettingsLuckyGiftLimitSheet() {
     const nextUtcMidnight = new Date(Date.UTC(
         new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1
     ));
-    const resetTimeLocal = nextUtcMidnight.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    document.getElementById('settings-lucky-limit-reset-note').textContent = `يُعاد ضبط العدّاد يومياً عند الساعة ${resetTimeLocal} بتوقيتك المحلي`;
+    // 🛡️ fix/lucky-txn-batching: منتصف الليل UTC يقع فعلياً على منتصف الليل المحلي لمستخدمي
+    // توقيت UTC بالضبط — عرض "12:00 AM" حرفياً هنا بدا غريباً بتطبيق عربي بالكامل (بلاغ المالك)؛
+    // الحالة الخاصة هذي تُعرَض نصاً عربياً، وأي ساعة محلية أخرى تبقى رقمية كما هي (لا مكافئ عربي طبيعي لها)
+    const resetTimeLocal = (nextUtcMidnight.getHours() === 0 && nextUtcMidnight.getMinutes() === 0)
+        ? 'منتصف الليل'
+        : nextUtcMidnight.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('settings-lucky-limit-reset-note').textContent = `يُعاد ضبط العدّاد يومياً عند ${resetTimeLocal} بتوقيتك المحلي`;
     const input = document.getElementById('settings-lucky-limit-input');
     const existing = (JSON.parse(localStorage.getItem('user')) || {}).luckyGiftDailyLimit;
     if (existing != null) input.value = existing;
@@ -18821,7 +18826,7 @@ function startLuckyComboSession(ctx) {
     layer.id = 'gfx-layer';
     layer.innerHTML = `
         <div class="gfx-balance-pill" id="gfx-balance-pill">
-            <span class="gfx-balance-pill-icon">🪙</span>
+            <span class="gfx-balance-pill-icon">${coinIconHTML(16)}</span>
             <span class="gfx-balance-pill-amount" id="gfx-balance-pill-amount">0</span>
         </div>
         <div class="gfx-combo" id="gfx-combo">
