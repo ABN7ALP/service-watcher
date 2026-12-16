@@ -110,6 +110,66 @@ describe('createComboSender — الكمية المُرسَلة للسيرفر �
     });
 });
 
+// 🛡️ هوت فيكس إنتاج (PR #200 review — بند 0): مهلة ack حقيقية (لا رفض صريح من الخادم) بعد
+// استنفاد إعادات المحاولة لم تعد تعني فشلاً تلقائياً — العميل يسأل gift:combo-status أولاً
+describe('createComboSender — مهلة ack حقيقية: يسأل gift:combo-status قبل أي توست استرداد', () => {
+    function socketWithTimeoutThenStatus(statusResponder) {
+        return {
+            timeout() {
+                return {
+                    emit(event, payload, ack) {
+                        if (event === 'gift:combo') {
+                            // ✅ محاكاة مهلة حقيقية: لا رد خادم إطلاقاً (err حقيقي، res=undefined)
+                            ack(new Error('operation has timed out'), undefined);
+                        } else if (event === 'gift:combo-status') {
+                            statusResponder(payload, ack);
+                        }
+                    }
+                };
+            }
+        };
+    }
+
+    test('الخادم يؤكّد أن الدفعة التزمت فعلاً: onBalance يُستدعى، onFail لا يُستدعى أبداً (لا توست استرداد خاطئ)', () => {
+        jest.useFakeTimers();
+        const socket = socketWithTimeoutThenStatus((payload, ack) => {
+            ack(null, { ok: true, found: true, balanceAfter: 499_900, resultPayload: { processedQty: 1, qtyRequested: 1, results: [{ multiplier: 0, winAmount: 0 }] } });
+        });
+        const createComboSender = loadCreateComboSender(socket);
+        const onBalance = jest.fn();
+        const onFail = jest.fn();
+        const comboSender = createComboSender({ buildPayload: () => ({ giftId: 'g1' }), onBalance, onFail });
+
+        comboSender.tap(1);
+        jest.advanceTimersByTime(300);
+        // ✅ 3 إعادات محاولة (300/600/1200ms) تُستنفَد أولاً — كل محاولة تنتهي بنفس مهلة err
+        jest.advanceTimersByTime(300 + 600 + 1200);
+
+        expect(onFail).not.toHaveBeenCalled();
+        expect(onBalance).toHaveBeenCalledWith(499_900, expect.objectContaining({ ok: true, processedQty: 1 }), expect.any(Number), expect.any(Number));
+        jest.useRealTimers();
+    });
+
+    test('الخادم يؤكّد أنه لا يجد الدفعة فعلاً (لم تُخصَم): onFail يُستدعى (توست استرداد مُستحَق هذي المرة)', () => {
+        jest.useFakeTimers();
+        const socket = socketWithTimeoutThenStatus((payload, ack) => {
+            ack(null, { ok: true, found: false });
+        });
+        const createComboSender = loadCreateComboSender(socket);
+        const onBalance = jest.fn();
+        const onFail = jest.fn();
+        const comboSender = createComboSender({ buildPayload: () => ({ giftId: 'g1' }), onBalance, onFail });
+
+        comboSender.tap(1);
+        jest.advanceTimersByTime(300);
+        jest.advanceTimersByTime(300 + 600 + 1200);
+
+        expect(onBalance).not.toHaveBeenCalled();
+        expect(onFail).toHaveBeenCalled();
+        jest.useRealTimers();
+    });
+});
+
 describe('آثار الإصلاح الثابتة بالمصدر — لا عودة لآلية الاستبدال الصامت', () => {
     test('لا وجود لـcomboQuantityOverride/setQuantityOverride بعد الآن بـapp.js', () => {
         expect(APP_JS_SRC.includes('comboQuantityOverride')).toBe(false);

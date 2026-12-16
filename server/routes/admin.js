@@ -137,10 +137,12 @@ router.get('/settings', adminController.getSystemSettings);
 router.post('/settings', adminController.updateSystemSettings);
 router.post('/settings/sham-cash-help-image/:slot', receiptUpload, adminController.uploadShamCashHelpImage);
 
-// ✅ feat/lucky-gifts
+// ✅ feat/lucky-gifts، مُوسَّعة بـfeat/lucky-integrity-jackpot (نسخ، سجلّ، استئناف فئة موقوفة)
 router.get('/lucky-gift/overview', adminController.getLuckyGiftOverview);
 router.post('/lucky-gift/tiers', adminController.updateLuckyGiftTiers);
+router.get('/lucky-gift/odds-history', adminController.getLuckyOddsHistory);
 router.post('/lucky-gift/pool/:tier/seed', adminController.seedLuckyGiftPool);
+router.post('/lucky-gift/pool/:tier/resume', adminController.resumeLuckyGiftTier);
 
 // ✅ عطل الكمية المالي ×66 — قائمة كمية محرّك الكومبو قابلة للتعديل من لوحة الإدارة
 router.post('/gift/combo-quantities', adminController.updateComboQuantities);

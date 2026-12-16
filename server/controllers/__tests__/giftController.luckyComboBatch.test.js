@@ -9,6 +9,9 @@
 jest.useFakeTimers();
 jest.mock('../../utils/linkageService', () => ({ areLinked: jest.fn().mockResolvedValue(false) }));
 jest.mock('../../utils/luckyGiftEngine', () => ({ drawAndReserveWin: jest.fn() }));
+jest.mock('../../utils/luckyOddsSeed', () => ({ getActiveTable: jest.fn() }));
+jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForUnit: jest.fn().mockResolvedValue({}) }));
+jest.mock('../../utils/luckySpendLimit', () => ({ enforceDailySpendLimit: jest.fn().mockResolvedValue(undefined) }));
 
 const mongoose = require('mongoose');
 const User = require('../../models/User');
@@ -17,9 +20,11 @@ const GiftComboTx = require('../../models/GiftComboTx');
 const VoiceRoom = require('../../models/VoiceRoom');
 const LedgerEntry = require('../../models/LedgerEntry');
 const LuckyGiftLog = require('../../models/LuckyGiftLog');
-const SystemSettings = require('../../models/SystemSettings');
 const { drawAndReserveWin } = require('../../utils/luckyGiftEngine');
+const { getActiveTable } = require('../../utils/luckyOddsSeed');
 const { settleGiftComboClaim } = require('../giftController');
+
+const ODDS_TABLE_FIXTURE = { version: 1, odds: [], hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, rtpPpm: 500000 };
 
 function chainable(value) {
     const p = Promise.resolve(value);
@@ -89,9 +94,7 @@ function wireMocks(db) {
         db.luckyLogs.push(...created);
         return Promise.resolve(created);
     });
-    jest.spyOn(SystemSettings, 'getSettings').mockResolvedValue({
-        luckyGiftTiers: { medium: { odds: [], hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000, dailyWinCap: 20000 } }
-    });
+    getActiveTable.mockResolvedValue(ODDS_TABLE_FIXTURE);
     jest.spyOn(GiftComboTx, 'create').mockImplementation(async (docsArray) => {
         const doc = docsArray[0];
         if (db.comboTx.has(doc.key)) {
@@ -105,7 +108,12 @@ function wireMocks(db) {
         return [stored];
     });
     jest.spyOn(GiftComboTx, 'findOne').mockImplementation((filter) => chainable(db.comboTx.get(filter.key) || null));
+    // 🛡️ PR #200 review (بند 0): giftController الآن يستخدم runMoneyTransaction (بدء/التزام/
+    // إجهاض يدوي) بدل session.withTransaction — المحاكاة هنا تُمرِّر نفس الجلسة الوهمية لـfn
     jest.spyOn(mongoose, 'startSession').mockImplementation(async () => ({
+        startTransaction: () => {},
+        commitTransaction: async () => {},
+        abortTransaction: async () => {},
         withTransaction: async (fn) => { await fn(); },
         endSession: async () => {}
     }));
@@ -114,6 +122,7 @@ function wireMocks(db) {
 afterEach(() => {
     jest.restoreAllMocks();
     drawAndReserveWin.mockReset();
+    getActiveTable.mockReset();
 });
 
 describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', () => {
@@ -123,7 +132,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const outcome = await settleGiftComboClaim({
             key: 's1:lucky-a:1', senderId: 's1', comboId: 'lucky-a', seq: 1,
@@ -147,9 +156,9 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
         drawAndReserveWin
-            .mockResolvedValueOnce({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 })
-            .mockResolvedValueOnce({ drawnMultiplier: 10, paidMultiplier: 10, winAmount: 100 })
-            .mockResolvedValueOnce({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+            .mockResolvedValueOnce({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' })
+            .mockResolvedValueOnce({ multiplier: 10, winAmount: 100, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' })
+            .mockResolvedValueOnce({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const outcome = await settleGiftComboClaim({
             key: 's1:lucky-b:1', senderId: 's1', comboId: 'lucky-b', seq: 1,
@@ -170,7 +179,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const outcome = await settleGiftComboClaim({
             key: 's1:lucky-c:1', senderId: 's1', comboId: 'lucky-c', seq: 1,
@@ -191,7 +200,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 2, paidMultiplier: 2, winAmount: 20 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 2, winAmount: 20, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const args = {
             key: 's1:lucky-d:1', senderId: 's1', comboId: 'lucky-d', seq: 1,
@@ -216,7 +225,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const [first, second] = await Promise.all([
             settleGiftComboClaim({ key: 's1:lucky-e:1', senderId: 's1', comboId: 'lucky-e', seq: 1, giftId: 'g1', taps: 3, recipientIds: ['r1'], roomId: null }),

@@ -1,72 +1,25 @@
-const crypto = require('crypto');
 const LuckyGiftPool = require('../models/LuckyGiftPool');
+const LuckySeed = require('../models/LuckySeed');
+// ✅ require الوحدة كاملة لا destructuring — jest.spyOn(provablyFair, 'rollPpm') بالاختبارات
+// يستبدل خاصية الوحدة نفسها وقت النداء، لا تُلتَقط دالة قديمة ثابتة وقت التحميل
+const provablyFair = require('./provablyFair');
 
-/**
- * قرعة آمنة (crypto، لا Math.random) على جدول احتمالات فئة واحدة. odds: [{multiplier, probability}]
- * بمجموع احتمالات 100 (مُتحقَّق منه مسبقاً عند حفظ الإعدادات — راجع SystemSettings.validateLuckyGiftTier).
- * يُحوّل كل احتمال إلى شريحة على خط 0..100 ويسحب نقطة عشوائية موزونة بالتساوي (32-bit uniform).
- */
-// 🛡️ مراجعة PR #193 (بند 1): سحب محدَّد مسبقاً لأغراض الاختبار/لقطات الشاشة فقط — لا يُغيَّر
-// جدول الاحتمالات الحقيقي إطلاقاً لإظهار نتيجة معيّنة، بل يُستبدَل السحب العشوائي نفسه، ومقفول
-// تماماً خلف NODE_ENV==='test' (لا تأثير له ولا استدعاء ممكن له بالإنتاج بأي حال)
-let __forcedMultiplier = null;
-function __setForcedMultiplierForTests(multiplier) {
-    if (process.env.NODE_ENV !== 'test') throw new Error('__setForcedMultiplierForTests: للاختبارات فقط');
-    __forcedMultiplier = multiplier;
-}
-
-function drawMultiplier(odds) {
-    if (process.env.NODE_ENV === 'test' && __forcedMultiplier !== null) {
-        return odds.some(o => o.multiplier === __forcedMultiplier) ? __forcedMultiplier : odds[odds.length - 1].multiplier;
-    }
-    const r = (crypto.randomBytes(4).readUInt32BE(0) / 0x100000000) * 100;
-    let cumulative = 0;
-    for (const row of odds) {
-        cumulative += row.probability;
-        if (r < cumulative) return row.multiplier;
-    }
-    return odds[odds.length - 1].multiplier; // ✅ شبكة أمان لخطأ تقريب عائم نادر عند الحافة
-}
-
-/**
- * أكبر مضاعف بجدول الفئة لا يتجاوز drawnMultiplier وربحه (price×m) لا يتجاوز maxAffordable —
- * "تخفيض لأكبر مضاعف يحتمله الصندوق" بالضبط كما بالمواصفة، لا قصّاً حسابياً للقيمة النهائية.
- * المضاعف 0 متاح دوماً بأي جدول فئة فمخرج هذه الدالة مضمون الوجود (قد يكون 0/ربح 0)
- */
-function downgradeToAffordable(odds, drawnMultiplier, price, maxAffordable) {
-    const candidates = odds.map(o => o.multiplier).filter(m => m <= drawnMultiplier).sort((a, b) => b - a);
-    for (const m of candidates) {
-        const win = price * m;
-        if (win <= maxAffordable) return { multiplier: m, win };
-    }
-    return { multiplier: 0, win: 0 };
-}
-
-/**
- * يقرأ صندوق الفئة (فرشاً كاملاً داخل معاملة المستدعي)، يخفّض الربح المسحوب لأكبر مضاعف
- * يحتمله الثنائي (perWinCap/رصيد الصندوق)، ثم يحجزه ذرّياً من الصندوق. 🛡️ أمان التزامن: القراءة
- * والكتابة هنا بنفس معاملة Mongo الحقيقية للمستدعي — أي طلب آخر يلمس صندوق الفئة بالتوازي
- * يُسقِط إحدى المعاملتين بتضارب كتابة حقيقي (code 112)، فتُعاد كل الدالة المستدعية من جديد
- * تلقائياً (session.withTransaction) بقراءة طرية — لا اعتماد على شرط $gte وحده (نفس نمط
- * computeCoinSpendSplit/purchaseFrame بهذا المشروع)
- *
- * 🛡️ مراجعة المالك (PR #199): لا سقف يومي (dailyWinCap) هنا بعد الآن — كان يُصفِّر كل ربح
- * فعلي مسحوب (drawnMultiplier>0) بصمت بمجرد استهلاك المستخدم لسقفه اليومي، بينما السحبات
- * تستمر تُخصَم بكامل سعرها — أي "ربح حقيقي يُصفَّر" دون علم المستخدم، بالضبط ما رفضه المالك
- * صراحة. perWinCap (أقصى ربح بالمرة الواحدة) ورصيد الصندوق (لا يمكن دفع أكثر مما فيه) يبقيان:
- * كلاهما يُطبَّقان على نفس السحبة التي يُحتسَب لها الربح، لا يُسقِطان ربح سحبة مختلفة تماماً
- * وصلت لاحقاً فقط لأن سحبات سابقة "استهلكت" حصّة يومية وهمية. نظام النزاهة الكامل (جداول ppm
- * صحيحة، فحص الاحتياطي قبل الخصم، provably fair) يأتي لاحقاً بـfeat/lucky-integrity منفصلة.
- */
-async function drawAndReserveWin({ tier, odds, price, perWinCap, userId, session }) {
-    const drawnMultiplier = drawMultiplier(odds);
-
-    const pool = await LuckyGiftPool.getOrCreate(tier, session);
-    const maxAffordable = Math.min(perWinCap, pool.poolBalance);
-
-    const { multiplier: paidMultiplier, win } = downgradeToAffordable(odds, drawnMultiplier, price, maxAffordable);
+// 🛡️ feat/lucky-integrity-jackpot (مبدأ المالك الصريح): "ما تُظهره صفحة القواعد هو بالضبط ما
+// يُدفَع — ربح مسحوب لا يُصفَّر ولا يُخفَّض أبداً بعد السحب". هذا الملف أُعيدت كتابته بالكامل:
+// لا perWinCap ولا downgradeToAffordable (كانا يُخفِّضان الربح المسحوب فعلياً بصمت — بالضبط ما
+// رُفض بـPR #199 للسقف اليومي، ويُرفض الآن جذرياً هنا أيضاً لكل تخفيض بعد السحب). الضمان الوحيد
+// الآن هو "قبل الخصم": luckyReserve.ensureReserveForUnit يرفض الوحدة قبل خصمها لو لم يحتمل
+// الصندوق أسوأ احتمال نظري لها — فلا يصل التنفيذ هنا أصلاً لو كان الاحتياطي غير كافٍ لهذي الوحدة
+async function drawAndReserveWin({ tier, oddsTable, price, userId, session }) {
+    const { serverSeed, serverSeedHash, clientSeed, nonce } = await LuckySeed.consumeNonce(userId, session);
+    const roll = provablyFair.rollPpm(serverSeed, clientSeed, nonce, 'lucky');
+    const multiplier = provablyFair.pickMultiplier(oddsTable.odds, roll);
+    const win = price * multiplier;
 
     if (win > 0) {
+        // 🛡️ أمان تزامن: شرط $gte ذرّي + تضارب كتابة حقيقي بمعاملة Mongo (نفس نمط purchaseFrame) —
+        // هذا يجب ألا يُرفَض عملياً أبداً بفضل ensureReserveForUnit المسبق؛ لو رُفض فعلاً (تزامن
+        // دفعتين كبيرتين معاً) تُسقَط المعاملة بأكملها (لا جزء منها يُلتزَم)، فلا "خصم ثم تصفير"
         const poolUpdate = await LuckyGiftPool.findOneAndUpdate(
             { tier, poolBalance: { $gte: win } },
             { $inc: { poolBalance: -win } },
@@ -75,7 +28,11 @@ async function drawAndReserveWin({ tier, odds, price, perWinCap, userId, session
         if (!poolUpdate) throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً'), { code: 'LUCKY_POOL_RACE' });
     }
 
-    return { drawnMultiplier, paidMultiplier, winAmount: win };
+    return {
+        multiplier, winAmount: win, roll, nonce,
+        tableVersion: oddsTable.version, serverSeedHash,
+        clientSeed
+    };
 }
 
-module.exports = { drawMultiplier, downgradeToAffordable, drawAndReserveWin, __setForcedMultiplierForTests };
+module.exports = { drawAndReserveWin };

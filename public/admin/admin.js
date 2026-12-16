@@ -1272,6 +1272,8 @@ class AdminDashboard {
     }
 
     // ================= هدايا الحظ =================
+    // 🛡️ feat/lucky-integrity-jackpot: جداول ppm بنسخ غير قابلة للتعديل بدل SystemSettings.luckyGiftTiers
+    // القديمة — كل حفظ ينشئ نسخة جديدة بسبب إلزامي (راجع LuckyOddsVersion/updateLuckyGiftTiers)
     LUCKY_TIER_LABELS = { normal: 'عادية', medium: 'متوسطة', premium: 'غالية' };
 
     async loadLuckyGifts() {
@@ -1280,9 +1282,13 @@ class AdminDashboard {
             const data = await this.api('GET', '/lucky-gift/overview');
             const tiers = ['normal', 'medium', 'premium'];
             c.innerHTML = `
-                <div class="alert alert-info" style="margin-bottom:16px;">مجموع نسب الاحتمالات بكل فئة يجب أن يساوي 100% تماماً، وRTP (العائد المتوقع للمرسل) يجب أن يبقى أقل من نسبة الصندوق (poolPct)، وhostPct + RTP×0.70 يجب ألا يتجاوز 80%.</div>
-                ${tiers.map(t => this.renderLuckyGiftTierCard(t, data.luckyGiftTiers[t], data.pools.find(p => p.tier === t))).join('')}
-                <div style="margin:16px 0;"><button class="btn btn-primary" id="saveLuckyTiersBtn"><i class="fas fa-save"></i> حفظ كل الفئات</button></div>
+                <div class="alert alert-info" style="margin-bottom:16px;">مجموع الاحتمالات بكل فئة بوحدة ppm (جزء من مليون) يجب أن يساوي 1,000,000 تماماً. كل حفظ ينشئ نسخة جديدة غير قابلة للتعديل ويتطلب سبباً. RTP يُحسَب من الخادم ويظهر هنا وبصفحة قواعد المستخدم.</div>
+                ${tiers.map(t => this.renderLuckyGiftTierCard(t, data.activeTables.find(a => a && a.tier === t), data.pools.find(p => p.tier === t), data.monitoring.find(m => m.tier === t))).join('')}
+                <div class="card p-3" style="margin-bottom:16px;">
+                    <h3><i class="fas fa-history"></i> سجلّ نسخ الاحتمالات</h3>
+                    <button type="button" class="btn btn-secondary btn-sm" id="loadLuckyOddsHistoryBtn"><i class="fas fa-list"></i> عرض السجلّ الكامل</button>
+                    <div id="luckyOddsHistoryBody" style="margin-top:10px;"></div>
+                </div>
                 <div class="card p-3">
                     <h3><i class="fas fa-trophy"></i> أحدث المكاسب الكبيرة (×10 فأعلى)</h3>
                     ${!data.recentBigWins.length ? '<p class="text-muted">لا توجد مكاسب كبيرة بعد</p>' : `
@@ -1306,23 +1312,32 @@ class AdminDashboard {
             tiers.forEach((t) => this.wireLuckyTierCard(t));
             c.querySelectorAll('[data-topup-tier]').forEach((btn) =>
                 btn.addEventListener('click', () => this.submitLuckyPoolTopup(btn.dataset.topupTier)));
-            document.getElementById('saveLuckyTiersBtn').addEventListener('click', () => this.saveLuckyGiftTiers());
+            c.querySelectorAll('[data-save-lucky-tier]').forEach((btn) =>
+                btn.addEventListener('click', () => this.saveLuckyGiftTier(btn.dataset.saveLuckyTier)));
+            c.querySelectorAll('[data-resume-lucky-tier]').forEach((btn) =>
+                btn.addEventListener('click', () => this.resumeLuckyGiftTier(btn.dataset.resumeLuckyTier)));
+            document.getElementById('loadLuckyOddsHistoryBtn').addEventListener('click', () => this.loadLuckyOddsHistory());
         } catch (error) {
             c.innerHTML = `<div class="empty-state"><p class="text-danger">${escapeHtml(error.message)}</p></div>`;
         }
     }
 
-    renderLuckyGiftTierCard(tierKey, cfg, pool) {
+    renderLuckyGiftTierCard(tierKey, table, pool, monitoring) {
+        const odds = table?.odds || [];
+        const dayStats = monitoring?.windows?.day;
+        const monitoringAlertAny = monitoring && Object.values(monitoring.windows).some(w => w.alert);
         return `
         <div class="card p-3" data-lucky-tier="${tierKey}" style="margin-bottom:16px;">
-            <h3>فئة: ${this.LUCKY_TIER_LABELS[tierKey]}</h3>
+            <h3>فئة: ${this.LUCKY_TIER_LABELS[tierKey]} ${table ? `<span class="badge" style="font-weight:normal;">نسخة v${table.version}</span>` : '<span class="text-danger">لا جدول نشِط</span>'}</h3>
+            ${pool?.paused ? `<div class="alert alert-danger" style="margin:8px 0;">⏸️ موقوفة تلقائياً: ${escapeHtml(pool.pausedReason || '')} — <button type="button" class="btn btn-sm btn-primary" data-resume-lucky-tier="${tierKey}">استئناف الفئة</button></div>` : ''}
+            ${monitoringAlertAny ? `<div class="alert alert-warning" style="margin:8px 0;">⚠️ انحراف إحصائي ملحوظ (|z|>3) بإحدى النوافذ — راجع المراقبة أدناه</div>` : ''}
             <div class="table-responsive"><table class="table">
-                <thead><tr><th>المضاعف ×</th><th>الاحتمال %</th><th></th></tr></thead>
+                <thead><tr><th>المضاعف ×</th><th>الاحتمال ppm (من مليون)</th><th></th></tr></thead>
                 <tbody>
-                    ${cfg.odds.map((row) => `
+                    ${odds.map((row) => `
                         <tr data-odds-row>
-                            <td><input type="number" class="form-control" data-odds-multiplier value="${row.multiplier}" step="any" min="0"></td>
-                            <td><input type="number" class="form-control" data-odds-probability value="${row.probability}" step="any" min="0"></td>
+                            <td><input type="number" class="form-control" data-odds-multiplier value="${row.multiplier}" step="1" min="0"></td>
+                            <td><input type="number" class="form-control" data-odds-ppm value="${row.ppm}" step="1" min="0"></td>
                             <td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>
                         </tr>
                     `).join('')}
@@ -1330,17 +1345,24 @@ class AdminDashboard {
             </table></div>
             <button type="button" class="btn btn-secondary btn-sm" data-add-odds-row style="margin-bottom:10px;"><i class="fas fa-plus"></i> إضافة صف</button>
             <div class="row">
-                <div class="form-group"><label>حصة المضيف % (hostPct)</label><input type="number" class="form-control" data-host-pct value="${(cfg.hostPct * 100).toFixed(3)}" step="any" min="0"></div>
-                <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${(cfg.roomPct * 100).toFixed(3)}" step="any" min="0"></div>
-                <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${(cfg.poolPct * 100).toFixed(3)}" step="any" min="0"></div>
-                <div class="form-group"><label>أقصى ربح للمرة (perWinCap)</label><input type="number" class="form-control" data-per-win-cap value="${cfg.perWinCap}" min="1"></div>
+                <div class="form-group"><label>حصة المضيف % (hostPct)</label><input type="number" class="form-control" data-host-pct value="${((table?.hostPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
+                <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${((table?.roomPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
+                <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${((table?.poolPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
             </div>
+            <div class="form-group"><label>سبب الحفظ (إلزامي، يُسجَّل بالنسخة)</label><input type="text" class="form-control" data-save-reason placeholder="مثال: تخفيض RTP لرمضان"></div>
             <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
+            <div style="margin-bottom:10px;"><button type="button" class="btn btn-primary btn-sm" data-save-lucky-tier="${tierKey}"><i class="fas fa-save"></i> حفظ كنسخة جديدة</button></div>
+            ${dayStats ? `<div style="margin:10px 0;font-size:13px;color:#9ca3af;">مراقبة RTP (24 ساعة): سحوبات ${dayStats.draws} · RTP الفعلي ${dayStats.actualRtp !== null ? (dayStats.actualRtp * 100).toFixed(2) + '%' : '—'} · z-score ${dayStats.zScore !== null ? dayStats.zScore.toFixed(2) : '—'} ${dayStats.alert ? '<span class="text-danger">⚠️ تنبيه</span>' : ''}</div>` : ''}
             <div style="display:flex;align-items:center;gap:10px;border-top:1px solid #2a2f45;padding-top:10px;flex-wrap:wrap;">
                 <span>رصيد الصندوق: <strong data-pool-balance>${(pool?.poolBalance || 0).toLocaleString('en-US')}</strong> كوينز</span>
                 <input type="number" class="form-control" style="width:140px;" placeholder="المبلغ" data-topup-amount="${tierKey}" min="1">
                 <button type="button" class="btn btn-primary btn-sm" data-topup-tier="${tierKey}"><i class="fas fa-plus"></i> إضافة رصيد للصندوق</button>
             </div>
+            ${pool?.minSafeReserve != null ? `
+            <div style="margin-top:8px;font-size:13px;color:${pool.belowMinSafeReserve ? '#f87171' : '#9ca3af'};">
+                ${pool.belowMinSafeReserve ? '⚠️ ' : ''}الحد الأدنى للاحتياطي (دونه تتوقف الفئة تلقائياً): ${pool.minSafeReserve.toLocaleString('en-US')} كوينز
+                · الاحتياطي المُوصى به (يغطي أي طلب مفرد): ${(pool.recommendedReserve || 0).toLocaleString('en-US')} كوينز
+            </div>` : ''}
         </div>`;
     }
 
@@ -1352,7 +1374,7 @@ class AdminDashboard {
             const tbody = card.querySelector('tbody');
             const tr = document.createElement('tr');
             tr.dataset.oddsRow = '';
-            tr.innerHTML = `<td><input type="number" class="form-control" data-odds-multiplier value="0" step="any" min="0"></td><td><input type="number" class="form-control" data-odds-probability value="0" step="any" min="0"></td><td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>`;
+            tr.innerHTML = `<td><input type="number" class="form-control" data-odds-multiplier value="0" step="1" min="0"></td><td><input type="number" class="form-control" data-odds-ppm value="0" step="1" min="0"></td><td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>`;
             tbody.appendChild(tr);
             tr.querySelector('[data-remove-odds-row]').addEventListener('click', () => { tr.remove(); recalc(); });
             recalc();
@@ -1362,55 +1384,95 @@ class AdminDashboard {
         recalc();
     }
 
-    // ✅ نسخة عرض فقط من validateLuckyGiftTier (server/models/SystemSettings.js) — تحذير فوري
+    // ✅ نسخة عرض فقط من validateOddsTable (server/utils/luckyOddsValidation.js) — تحذير فوري
     // بالواجهة، الخادم يبقى المصدر الحقيقي للتحقق قبل أي حفظ فعلي
     recalcLuckyTierSummary(tierKey) {
         const card = document.querySelector(`[data-lucky-tier="${tierKey}"]`);
-        let sum = 0, rtp = 0;
+        let sumPpm = 0, rtp = 0;
         card.querySelectorAll('[data-odds-row]').forEach((row) => {
-            const m = parseFloat(row.querySelector('[data-odds-multiplier]').value) || 0;
-            const p = parseFloat(row.querySelector('[data-odds-probability]').value) || 0;
-            sum += p;
-            rtp += (m * p) / 100;
+            const m = parseInt(row.querySelector('[data-odds-multiplier]').value) || 0;
+            const ppm = parseInt(row.querySelector('[data-odds-ppm]').value) || 0;
+            sumPpm += ppm;
+            rtp += (m * ppm) / 1_000_000;
         });
         const hostPct = (parseFloat(card.querySelector('[data-host-pct]').value) || 0) / 100;
+        const roomPct = (parseFloat(card.querySelector('[data-room-pct]').value) || 0) / 100;
         const poolPct = (parseFloat(card.querySelector('[data-pool-pct]').value) || 0) / 100;
-        const sumOk = Math.abs(sum - 100) < 0.001;
+        const sumOk = sumPpm === 1_000_000;
         const rtpOk = rtp < poolPct;
         const goldenOk = (hostPct + rtp * 0.70) <= 0.80;
+        // 🛡️ PR #200 review (بند 3): الحد 97% بالخادم يستخدم poolPct الفعلي (حصة الصندوق المُعلَنة)
+        // لا RTP (العائد الفعلي المحسوب من الاحتمالات) — كانا يتطابقان غالباً لكنهما مفهومان مختلفان
+        // (poolPct ≥ RTP دوماً بالتصميم)، فاستخدام RTP هنا كان يعرض نتيجة أكثر تساهلاً من الخادم
+        const floorOk = (hostPct + roomPct + poolPct) <= 0.97;
         card.querySelector('[data-lucky-summary]').innerHTML = `
-            <span style="color:${sumOk ? '#22c55e' : '#ef4444'}">مجموع الاحتمالات: ${sum.toFixed(3)}% ${sumOk ? '✓' : '✗ يجب أن يساوي 100%'}</span>
-            &nbsp;|&nbsp; <span style="color:${rtpOk ? '#22c55e' : '#ef4444'}">RTP: ${(rtp * 100).toFixed(3)}% ${rtpOk ? '✓' : '✗ يجب أن يكون أقل من poolPct'}</span>
-            &nbsp;|&nbsp; <span style="color:${goldenOk ? '#22c55e' : '#ef4444'}">hostPct+RTP×0.70: ${((hostPct + rtp * 0.70) * 100).toFixed(2)}% ${goldenOk ? '✓' : '✗ يجب ألا يتجاوز 80%'}</span>
+            <span style="color:${sumOk ? '#22c55e' : '#ef4444'}">مجموع ppm: ${sumPpm.toLocaleString('en-US')} ${sumOk ? '✓' : '✗ يجب أن يساوي 1,000,000'}</span>
+            &nbsp;|&nbsp; <span>RTP: ${(rtp * 100).toFixed(3)}%</span>
+            &nbsp;|&nbsp; <span style="color:${rtpOk ? '#22c55e' : '#ef4444'}">${rtpOk ? '✓' : '✗ يجب أن يكون أقل من poolPct'}</span>
+            &nbsp;|&nbsp; <span style="color:${goldenOk ? '#22c55e' : '#ef4444'}">hostPct+RTP×0.70 ≤ 80% ${goldenOk ? '✓' : '✗'}</span>
+            &nbsp;|&nbsp; <span style="color:${floorOk ? '#22c55e' : '#ef4444'}">host+room+pool ≤ 97% ${floorOk ? '✓' : '✗'}</span>
         `;
     }
 
     collectLuckyTierPayload(tierKey) {
         const card = document.querySelector(`[data-lucky-tier="${tierKey}"]`);
         const odds = [...card.querySelectorAll('[data-odds-row]')].map((row) => ({
-            multiplier: parseFloat(row.querySelector('[data-odds-multiplier]').value) || 0,
-            probability: parseFloat(row.querySelector('[data-odds-probability]').value) || 0
+            multiplier: parseInt(row.querySelector('[data-odds-multiplier]').value) || 0,
+            ppm: parseInt(row.querySelector('[data-odds-ppm]').value) || 0
         }));
         return {
+            tier: tierKey,
             odds,
             hostPct: (parseFloat(card.querySelector('[data-host-pct]').value) || 0) / 100,
             roomPct: (parseFloat(card.querySelector('[data-room-pct]').value) || 0) / 100,
             poolPct: (parseFloat(card.querySelector('[data-pool-pct]').value) || 0) / 100,
-            perWinCap: parseInt(card.querySelector('[data-per-win-cap]').value) || 0
+            reason: card.querySelector('[data-save-reason]').value.trim()
         };
     }
 
-    async saveLuckyGiftTiers() {
-        const tiers = {
-            normal: this.collectLuckyTierPayload('normal'),
-            medium: this.collectLuckyTierPayload('medium'),
-            premium: this.collectLuckyTierPayload('premium')
-        };
+    async saveLuckyGiftTier(tierKey) {
+        const payload = this.collectLuckyTierPayload(tierKey);
+        if (!payload.reason) { this.showToast('سبب الحفظ إلزامي', 'error'); return; }
         try {
-            await this.api('POST', '/lucky-gift/tiers', { tiers });
-            this.showToast('تم حفظ فئات هدايا الحظ', 'success');
+            await this.api('POST', '/lucky-gift/tiers', payload);
+            this.showToast('تم إنشاء نسخة جديدة لجدول الاحتمالات', 'success');
             this.loadLuckyGifts();
         } catch (error) { this.showToast(error.message, 'error'); }
+    }
+
+    async resumeLuckyGiftTier(tierKey) {
+        try {
+            await this.api('POST', `/lucky-gift/pool/${tierKey}/resume`);
+            this.showToast('تم استئناف الفئة', 'success');
+            this.loadLuckyGifts();
+        } catch (error) { this.showToast(error.message, 'error'); }
+    }
+
+    async loadLuckyOddsHistory() {
+        const body = document.getElementById('luckyOddsHistoryBody');
+        body.innerHTML = '<p class="text-muted">جارٍ التحميل...</p>';
+        try {
+            const data = await this.api('GET', '/lucky-gift/odds-history');
+            if (!data.versions.length) { body.innerHTML = '<p class="text-muted">لا يوجد سجلّ بعد</p>'; return; }
+            body.innerHTML = `<div class="table-responsive"><table class="table"><thead><tr>
+                <th>الفئة</th><th>النوع</th><th>نسخة</th><th>RTP</th><th>بواسطة</th><th>السبب</th><th>الوقت</th><th>sha256</th>
+            </tr></thead><tbody>
+                ${data.versions.map(v => `
+                    <tr>
+                        <td>${this.LUCKY_TIER_LABELS[v.tier] || v.tier}</td>
+                        <td>${v.kind === 'luckyHour' ? 'الساعة المحظوظة' : 'أساسي'}</td>
+                        <td>v${v.version} ${v.active ? '<span class="badge badge-success">نشِطة</span>' : ''}</td>
+                        <td>${(v.rtpPpm / 10000).toFixed(2)}%</td>
+                        <td>${v.createdBy ? escapeHtml(v.createdBy.username || v.createdBy.customId || '-') : 'نظام (ترحيل)'}</td>
+                        <td>${escapeHtml(v.reason || '')}</td>
+                        <td>${new Date(v.createdAt).toLocaleString('ar-SA')}</td>
+                        <td style="font-family:monospace;font-size:11px;">${v.sha256.slice(0, 12)}…</td>
+                    </tr>
+                `).join('')}
+            </tbody></table></div>`;
+        } catch (error) {
+            body.innerHTML = `<p class="text-danger">${escapeHtml(error.message)}</p>`;
+        }
     }
 
     async submitLuckyPoolTopup(tierKey) {

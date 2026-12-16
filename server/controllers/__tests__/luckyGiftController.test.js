@@ -9,17 +9,22 @@
 // فعلياً بمعزل بـutils/__tests__/luckyGiftEngine*.test.js (RNG + تخفيض + تضارب الصندوق)
 jest.mock('../../utils/linkageService', () => ({ areLinked: jest.fn().mockResolvedValue(false) }));
 jest.mock('../../utils/luckyGiftEngine', () => ({ drawAndReserveWin: jest.fn() }));
+jest.mock('../../utils/luckyOddsSeed', () => ({ getActiveTable: jest.fn() }));
+jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForUnit: jest.fn().mockResolvedValue({}) }));
+jest.mock('../../utils/luckySpendLimit', () => ({ enforceDailySpendLimit: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../../models/VoiceRoom', () => ({ findById: jest.fn(() => ({ select: () => Promise.resolve(null) })) }));
 
 const mongoose = require('mongoose');
 const User = require('../../models/User');
 const Gift = require('../../models/Gift');
-const SystemSettings = require('../../models/SystemSettings');
 const LuckyGiftLog = require('../../models/LuckyGiftLog');
 const LedgerEntry = require('../../models/LedgerEntry');
 const linkageService = require('../../utils/linkageService');
 const { drawAndReserveWin } = require('../../utils/luckyGiftEngine');
+const { getActiveTable } = require('../../utils/luckyOddsSeed');
 const luckyGiftController = require('../luckyGiftController');
+
+const ODDS_TABLE_FIXTURE = { version: 1, odds: [], hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, rtpPpm: 500000 };
 
 function chainable(value) {
     const p = Promise.resolve(value);
@@ -98,11 +103,7 @@ function wireMocks(db) {
         db.logs.push(...created);
         return Promise.resolve(created);
     });
-    jest.spyOn(SystemSettings, 'getSettings').mockResolvedValue({
-        luckyGiftTiers: {
-            medium: { odds: [], hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, perWinCap: 10000, dailyWinCap: 20000 }
-        }
-    });
+    getActiveTable.mockResolvedValue(ODDS_TABLE_FIXTURE);
     jest.spyOn(mongoose, 'startSession').mockImplementation(async () => ({
         withTransaction: async (fn) => {
             const ctx = { undo: [] };
@@ -131,6 +132,7 @@ function mockReq(overrides) {
 afterEach(() => {
     jest.restoreAllMocks();
     drawAndReserveWin.mockReset();
+    getActiveTable.mockReset();
     linkageService.areLinked.mockReset().mockResolvedValue(false);
 });
 
@@ -142,7 +144,7 @@ describe('sendLuckyGift — خصم المرسل ذرّي', () => {
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const reqs = Array.from({ length: 5 }, () => mockReq({ body: { receiverId: 'r1', giftId: 'g1' } }));
         const reses = Array.from({ length: 5 }, () => mockRes());
@@ -162,7 +164,7 @@ describe('sendLuckyGift — خصم المرسل ذرّي', () => {
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 2, paidMultiplier: 2, winAmount: 20 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 2, winAmount: 20, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const req = mockReq({ body: { receiverId: 'r1', giftId: 'g1' } });
         const res = mockRes();
@@ -173,7 +175,7 @@ describe('sendLuckyGift — خصم المرسل ذرّي', () => {
         expect(sender.walletCoinsPaid).toBe(90);
         expect(sender.walletCoinsLucky).toBe(20);
         expect(db.logs).toHaveLength(1);
-        expect(db.logs[0]).toMatchObject({ winAmount: 20, paidMultiplier: 2 });
+        expect(db.logs[0]).toMatchObject({ winAmount: 20, paidMultiplier: 2, drawnMultiplier: 2 });
     });
 
     test('هدية ليست "محظوظة" (lucky.tier غير مضبوط): تُرفَض 404 ولا تمر بمحرّك القرعة', async () => {
@@ -219,7 +221,7 @@ describe('sendLuckyGift — بوابة 18+', () => {
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const req = mockReq({ body: { receiverId: 'r1', giftId: 'g1' } });
         const res = mockRes();
@@ -239,7 +241,7 @@ describe('sendLuckyGift — حسابان مرتبطان: حصة المضيف ت�
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
         linkageService.areLinked.mockResolvedValueOnce(true);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const req = mockReq({ body: { receiverId: 'r1', giftId: 'g1' } });
         const res = mockRes();
@@ -256,7 +258,7 @@ describe('sendLuckyGift — حسابان مرتبطان: حصة المضيف ت�
         const receiver = seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ drawnMultiplier: 0, paidMultiplier: 0, winAmount: 0 });
+        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
 
         const req = mockReq({ body: { receiverId: 'r1', giftId: 'g1' } });
         const res = mockRes();

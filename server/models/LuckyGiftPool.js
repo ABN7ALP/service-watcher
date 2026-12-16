@@ -8,7 +8,13 @@ const mongoose = require('mongoose');
 // راجع luckyGiftEngine.js). seed يُضبَط من لوحة الإدارة فقط (لا قيمة ثابتة بالكود)
 const luckyGiftPoolSchema = new mongoose.Schema({
     tier: { type: String, enum: ['normal', 'medium', 'premium'], required: true, unique: true },
-    poolBalance: { type: Number, default: 0, min: 0 }
+    poolBalance: { type: Number, default: 0, min: 0 },
+    // 🛡️ feat/lucky-integrity-jackpot (بند A4): يُضبَط تلقائياً لو رفض الاحتياطي دفعة (الصندوق
+    // لا يغطي qty×price×أعلى مضاعف) — يحظر أي إرسال جديد لهذه الفئة حتى يرفعه إداري الصندوق
+    // ويُعيد فتحها يدوياً من لوحة الإدارة (لا إعادة فتح تلقائية: تمنع استنزافاً متكرراً صامتاً)
+    paused: { type: Boolean, default: false },
+    pausedReason: { type: String, default: '' },
+    pausedAt: { type: Date, default: null }
 }, { timestamps: true });
 
 luckyGiftPoolSchema.statics.getOrCreate = async function (tier, session) {

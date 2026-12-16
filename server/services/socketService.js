@@ -3082,9 +3082,9 @@ socket.on('refreshBlockData', async () => {
                 // مختلف (بثّ لكل وحدة مؤهّلة، لا تجربة/نقاط نادي معجبين)
                 if (outcome.lucky) {
                     if (outcome.duplicate) {
-                        return ack({ ok: true, seq, lucky: true, balanceAfter: outcome.balanceAfter, processedQty: outcome.processedQty, qtyRequested: outcome.qtyRequested, results: outcome.results });
+                        return ack({ ok: true, seq, lucky: true, balanceAfter: outcome.balanceAfter, processedQty: outcome.processedQty, qtyRequested: outcome.qtyRequested, results: outcome.results, stopReason: outcome.stopReason || null });
                     }
-                    ack({ ok: true, seq, lucky: true, balanceAfter: outcome.balanceAfter, processedQty: outcome.processedQty, qtyRequested: outcome.qtyRequested, results: outcome.results });
+                    ack({ ok: true, seq, lucky: true, balanceAfter: outcome.balanceAfter, processedQty: outcome.processedQty, qtyRequested: outcome.qtyRequested, results: outcome.results, stopReason: outcome.stopReason || null });
                     if (DEBUG_GIFTS) recordGiftAckTiming(Number(process.hrtime.bigint() - t0) / 1e6);
                     setImmediate(() => {
                         runLuckyComboSideEffects({ io, prepared: outcome.prepared, balanceAfter: outcome.balanceAfter, results: outcome.results, comboId }).catch(sideEffectError => {
@@ -3117,8 +3117,38 @@ socket.on('refreshBlockData', async () => {
                 if (error && error.code === 'INSUFFICIENT') {
                     return ack({ ok: false, code: 'INSUFFICIENT', balance: error.balance, needed: error.needed });
                 }
-                console.error('[GIFT COMBO] error:', error);
+                // 🛡️ PR #200 review (بند 0 — هوت فيكس إنتاج): سطر سجلّ واحد لكل دفعة فاشلة —
+                // معرّف المستخدم فقط (لا بياناته)، بلا أي رابط/URI، مع code/codeName/labels إن
+                // وُجدت (TransientTransactionError مثلاً) — يسمح بتتبّع NoSuchTransaction الحقيقي
+                // بالإنتاج دون كشف بيانات حسّاسة
+                console.error('[GIFT COMBO] error:', JSON.stringify({
+                    comboId: payload && payload.comboId, seq: payload && payload.seq, userId: String(socket.user._id),
+                    code: error && error.code, codeName: error && error.codeName,
+                    labels: (error && typeof error.errorLabels === 'object' && error.errorLabels) || undefined,
+                    message: error && error.message
+                }));
                 ack({ ok: false, code: (error && error.code) || 'ERR', message: error && error.message });
+            }
+        });
+
+        // 🛡️ PR #200 review (بند 0 — هوت فيكس إنتاج): عند مهلة ack من جهة العميل، لا يجب أبداً
+        // افتراض الفشل والإظهار الفوري لتوست "أُعيد رصيدها" — فقد تكون الدفعة التزمت فعلاً
+        // بالخادم والإشعار وحده تأخّر. العميل يسأل هنا عن الحالة الحقيقية بنفس مفتاح الدفعة
+        // (senderId:comboId:seq) قبل أي توست استرداد (راجع checkComboBatchStatus بـapp.js)
+        socket.on('gift:combo-status', async ({ comboId, seq }, ack) => {
+            if (typeof ack !== 'function') return;
+            try {
+                if (typeof comboId !== 'string' || !comboId || comboId.length > 80 || !Number.isInteger(seq) || seq < 1 || seq > 1000000) {
+                    return ack({ ok: false, code: 'BAD_REQUEST' });
+                }
+                const GiftComboTx = require('../models/GiftComboTx');
+                const key = `${socket.user._id}:${comboId}:${seq}`;
+                const existing = await GiftComboTx.findOne({ key }).select('balanceAfter resultPayload').lean();
+                if (!existing) return ack({ ok: true, found: false });
+                ack({ ok: true, found: true, balanceAfter: existing.balanceAfter, resultPayload: existing.resultPayload || null });
+            } catch (error) {
+                console.error('[GIFT COMBO STATUS] error:', JSON.stringify({ comboId, seq, userId: String(socket.user._id), message: error && error.message }));
+                ack({ ok: false, code: 'ERR' });
             }
         });
 

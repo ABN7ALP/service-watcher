@@ -16,6 +16,9 @@ const { awardFanPoints } = require('./fanClubController');
 const { addRoomSupportTotal } = require('../utils/roomSupportTally');
 const walletService = require('../utils/walletService');
 const linkageService = require('../utils/linkageService');
+// 🛡️ PR #200 review (بند 0 — هوت فيكس إنتاج): إعادة محاولة صريحة ومُسجَّلة لمعاملات المال بدل
+// الاعتماد على إعادة المحاولة الضمنية بـsession.withTransaction (راجع moneyTransaction.js)
+const { runMoneyTransaction } = require('../utils/moneyTransaction');
 
 // توزيع مبلغ صحيح على n حصة بالتساوي تقريباً بلا أي تسرّب تقريب — المجموع يساوي total تماماً دوماً
 function distributeExact(total, n) {
@@ -1426,12 +1429,11 @@ async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, 
     // ✅ قراءة بحتة أيضاً — قبل أي معاملة، بنفس منطق prepareGiftComboSend أعلاه
     const linkedFlags = await Promise.all(prepared.validReceivers.map(r => linkageService.areLinked(senderId, r._id)));
 
-    const session = await mongoose.startSession();
     let updatedSender = null;
     let txError = null;
     let postedEntries;
     try {
-        await session.withTransaction(async () => {
+        await runMoneyTransaction(async (session) => {
             // ✅ حجز "ذرّي" لمفتاح هذي الدفعة أولاً، بنفس المعاملة — فهرس unique على key يضمن
             // أن إدراجين لنفس المفتاح بالتوازي، أحدهما فقط ينجح دائماً بغض النظر عن ترتيب
             // التنفيذ، فيُغلق تسابق "فحص ثم تنفيذ" بلا أي قفل تطبيقي. تضارب المفتاح يُسقِط
@@ -1467,11 +1469,9 @@ async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, 
             updatedSender = freshSender;
             claim.balanceAfter = updatedSender.coins;
             await claim.save({ session });
-        });
+        }, { batchId: comboId, userId: senderId, units: quantity });
     } catch (e) {
         txError = e;
-    } finally {
-        await session.endSession();
     }
 
     if (txError) {
@@ -1508,7 +1508,7 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     }
 
     const [sender, receiver] = await Promise.all([
-        User.findById(senderId).select('username profileImage socketId birthDate blockedUsers coins balance'),
+        User.findById(senderId).select('username profileImage socketId birthDate blockedUsers coins balance luckyGiftDailyLimit'),
         User.findById(receiverId).select('username profileImage socketId blockedUsers isBot')
     ]);
     if (!sender) throw Object.assign(new Error('يرجى تسجيل الدخول من جديد'), { code: 'NO_SENDER' });
@@ -1528,10 +1528,9 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     }
 
     const tier = gift.lucky.tier;
-    const SystemSettings = require('../models/SystemSettings');
-    const settings = await SystemSettings.getSettings();
-    const cfg = settings.luckyGiftTiers && settings.luckyGiftTiers[tier];
-    if (!cfg) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
+    const { getActiveTable } = require('../utils/luckyOddsSeed');
+    const oddsTable = await getActiveTable(tier, 'base');
+    if (!oddsTable) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
 
     const price = gift.discountedPrice || gift.price;
     const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
@@ -1540,7 +1539,7 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
         ? room.host.toString() : null;
     const linked = await linkageService.areLinked(senderId, receiverId);
 
-    return { sender, receiver, receiverId, tier, cfg, price, cleanRoomId, roomOwnerId, linked, gift };
+    return { sender, receiver, receiverId, tier, oddsTable, price, cleanRoomId, roomOwnerId, linked, gift };
 }
 
 // ✅ نفس طابور enqueueGiftCombo لكل مُرسِل (راجع settleGiftComboClaim) — يُستدعى من داخله فقط
@@ -1548,24 +1547,22 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
 async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, recipientIds, roomId }) {
     const GiftComboTx = require('../models/GiftComboTx');
     const { applyLuckyUnit } = require('../utils/luckyGiftUnit');
+    const { ensureReserveForUnit } = require('../utils/luckyReserve');
+    const { enforceDailySpendLimit } = require('../utils/luckySpendLimit');
 
     // 🛡️ قراءات بحتة قبل أي معاملة — نفس فلسفة prepareGiftComboSend العادية بالضبط
     const prepared = await prepareLuckyComboSend({ senderId, gift, recipientIds, roomId });
 
     const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
-    const session = await mongoose.startSession();
-    let claim, txError, updatedSender, processedQty, results;
+    let claim, txError, updatedSender, processedQty, results, stopReason;
     try {
-        await session.withTransaction(async () => {
-            // 🐛 إصلاح جذري: processedQty/results يجب أن يُصفَّرا هنا بالضبط، داخل نص المعاملة —
-            // session.withTransaction يُعيد تنفيذ هذا الـcallback بالكامل من الصفر تلقائياً عند
-            // أي TransientTransactionError (تعارض كتابة عابر)، لكن متغيّرات بنطاق خارجي لا
-            // تُصفَّر بين المحاولات. إن بقيا مُعرَّفين خارج الـcallback، محاولة فاشلة (كتابتها
-            // مُتراجَع عنها فعلياً) تزيد processedQty/results رغم ذلك، فتُحتسَب وحدات "مُعالَجة"
-            // أكثر من الموجودة فعلياً بالقاعدة عند نجاح المحاولة التالية — هذا بالضبط ما لاحظه
-            // المالك: عدّاد الكومبو يتجاوز عدد الهدايا/السحبات المُسجَّلة فعلياً
+        await runMoneyTransaction(async (session) => {
+            // 🐛 إصلاح جذري: processedQty/results/stopReason يجب أن تُصفَّر هنا بالضبط، داخل نص
+            // المعاملة — runMoneyTransaction يُعيد تنفيذ هذا الـcallback بالكامل من الصفر (بجلسة
+            // جديدة) عند أي TransientTransactionError، فمتغيّرات خارج نطاقه يجب ألا تتراكم بين المحاولات
             processedQty = 0;
             results = [];
+            stopReason = null;
             try {
                 const created = await GiftComboTx.create([{ key, sender: senderId, comboId, seq, balanceAfter: 0 }], { session });
                 claim = created[0];
@@ -1576,19 +1573,27 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 throw claimError;
             }
 
-            // ✅ "دفع جزئي بقدر المستطاع" (طلب صريح): كل وحدة خصم+سحبة مستقلة بنفس المعاملة —
-            // أول وحدة يفشل خصمها (رصيد غير كافٍ) توقف الحلقة فقط، لا تُسقِط ما نجح قبلها فعلاً
-            // (كله ضمن نفس المعاملة الذرّية، فالوحدات الناجحة تبقى ملتزمة سوياً دفعة واحدة)
+            await enforceDailySpendLimit({ userId: senderId, dailyLimit: prepared.sender.luckyGiftDailyLimit, batchCost: prepared.price * qtyRequested, session });
+
+            // 🛡️ PR #200 review (بند 1 — BLOCKER): الفحص الآن لكل وحدة لحظة خصمها، لا لكامل
+            // الدفعة مقدّماً — دفعة ضخمة من مستخدم واحد توقف عند الوحدة التي لا يغطيها الاحتياطي
+            // فقط (وتُرجِع ما نجح)، ولا تُسقِط الدفعة كلها ولا توقف الفئة عن بقية المستخدمين
+            // (راجع luckyReserve.ensureReserveForUnit — الإيقاف الكامل فقط لو حتى أرخص هدية
+            // بالفئة غير مغطاة)
             for (let i = 0; i < qtyRequested; i++) {
                 let unitOutcome;
                 try {
+                    await ensureReserveForUnit({ tier: prepared.tier, price: prepared.price, oddsTable: prepared.oddsTable, session });
                     unitOutcome = await applyLuckyUnit({
                         senderId, receiverId: prepared.receiverId, roomOwnerId: prepared.roomOwnerId,
-                        tier: prepared.tier, cfg: prepared.cfg, price: prepared.price, linked: prepared.linked,
-                        session, gift: prepared.gift, roomId: prepared.cleanRoomId
+                        tier: prepared.tier, oddsTable: prepared.oddsTable, price: prepared.price, linked: prepared.linked,
+                        session, gift: prepared.gift, roomId: prepared.cleanRoomId, batchId: comboId
                     });
                 } catch (unitError) {
-                    if (unitError.code === 'INSUFFICIENT_FUNDS') break;
+                    if (unitError.code === 'INSUFFICIENT_FUNDS' || unitError.code === 'RESERVE_TOO_LOW' || unitError.code === 'LUCKY_TIER_PAUSED') {
+                        stopReason = unitError.code;
+                        break;
+                    }
                     throw unitError;
                 }
                 results.push({
@@ -1600,19 +1605,17 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 
             updatedSender = await User.findById(senderId).select('coins balance').session(session);
             claim.balanceAfter = updatedSender.coins;
-            claim.resultPayload = { processedQty, qtyRequested, results };
+            claim.resultPayload = { processedQty, qtyRequested, results, stopReason };
             await claim.save({ session });
-        });
+        }, { batchId: comboId, userId: senderId, units: qtyRequested });
     } catch (e) {
         txError = e;
-    } finally {
-        await session.endSession();
     }
 
     if (txError) {
         if (txError.code === 'DUPLICATE_SEQ') {
             const existing = await GiftComboTx.findOne({ key }).select('balanceAfter resultPayload').lean();
-            const payload = (existing && existing.resultPayload) || { processedQty: 0, qtyRequested, results: [] };
+            const payload = (existing && existing.resultPayload) || { processedQty: 0, qtyRequested, results: [], stopReason: null };
             return { duplicate: true, lucky: true, balanceAfter: existing ? existing.balanceAfter : 0, ...payload };
         }
         throw txError;
@@ -1622,7 +1625,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
     prepared.sender.balance = updatedSender.balance;
     return {
         duplicate: false, lucky: true, balanceAfter: updatedSender.coins,
-        processedQty, qtyRequested, results, prepared
+        processedQty, qtyRequested, results, stopReason, prepared
     };
 }
 

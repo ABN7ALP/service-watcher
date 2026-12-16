@@ -140,19 +140,125 @@
             const res = await fetch(`/api/gifts/lucky/rules/${encodeURIComponent(tier)}`, { headers: { Authorization: `Bearer ${token}` } });
             const json = await res.json();
             if (!res.ok || json.status !== 'success') throw new Error(json.message || 'فشل التحميل');
-            const { odds, perWinCap, hostPct } = json.data;
+            const { odds, rtp, hostPct, version } = json.data;
             wrap.querySelector('.lucky-gift-rules-body').innerHTML = `
-                <p>كل إرسال: ${Math.round(hostPct * 100)}٪ ألماس للمضيف دائماً، ولك فرصة ربح كوينز بالمضاعفات التالية.
-                أقصى ربح في المرة ${perWinCap.toLocaleString('en-US')}.
+                <p>كل إرسال: ${Math.round(hostPct * 100)}٪ ألماس للمضيف دائماً، ولك فرصة ربح كوينز بالمضاعفات التالية (الجدول نفسه لكل المستخدمين دائماً، ما يُسحَب يُدفَع كاملاً بلا أي تخفيض لاحق).
+                العائد النظري للمرسل (RTP): ${(rtp * 100).toFixed(2)}٪ — نسخة الجدول v${version}.
                 الكوينز الرابحة تُصرف هدايا ولا تُسحب نقداً.</p>
-                <table class="lucky-gift-rules-table"><tbody>
-                    ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td>${o.probability}٪</td></tr>`).join('')}
+                <table class="lucky-gift-rules-table"><thead><tr><th>المضاعف</th><th>الاحتمال</th></tr></thead><tbody>
+                    ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td dir="ltr">${(o.ppm / 10000).toFixed(3)}٪</td></tr>`).join('')}
                 </tbody></table>
+                <button type="button" class="lucky-gift-rules-verify-btn" id="lucky-gift-open-verify">🔍 تحقّق من النتائج</button>
                 <p class="lucky-gift-rules-note">للبالغين 18+ فقط.</p>
             `;
+            wrap.querySelector('#lucky-gift-open-verify')?.addEventListener('click', () => openVerifySheet());
         } catch (e) {
             wrap.querySelector('.lucky-gift-rules-body').innerHTML = `<p class="lucky-gift-rules-error">تعذّر تحميل القواعد الآن</p>`;
         }
+    }
+
+    // 🛡️ بند A5 (إثبات العدالة): صفحة "تحقق من النتائج" — بذرة الخادم (هاش فقط قبل الدوران)،
+    // بذرة العميل القابلة للتعديل، وزرّ تدوير يكشف البذرة القديمة كاملة للتحقق المحلي
+    async function openVerifySheet() {
+        const existing = document.getElementById('lucky-gift-verify-sheet');
+        if (existing) existing.remove();
+        const token = localStorage.getItem('token');
+        const wrap = document.createElement('div');
+        wrap.id = 'lucky-gift-verify-sheet';
+        wrap.className = 'lucky-gift-rules-overlay';
+        wrap.innerHTML = `
+            <div class="lucky-gift-rules-card">
+                <button type="button" class="lucky-gift-rules-close" aria-label="إغلاق">&times;</button>
+                <h3>تحقّق من النتائج 🔍</h3>
+                <div class="lucky-gift-verify-body"><div class="lucky-gift-rules-loading"><i class="fas fa-spinner fa-spin"></i></div></div>
+            </div>
+        `;
+        document.body.appendChild(wrap);
+        wrap.addEventListener('click', (e) => { if (e.target === wrap) wrap.remove(); });
+        wrap.querySelector('.lucky-gift-rules-close').addEventListener('click', () => wrap.remove());
+        const body = wrap.querySelector('.lucky-gift-verify-body');
+
+        async function render() {
+            body.innerHTML = '<div class="lucky-gift-rules-loading"><i class="fas fa-spinner fa-spin"></i></div>';
+            try {
+                const [seedRes, drawsRes] = await Promise.all([
+                    fetch('/api/gifts/lucky/seed', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()),
+                    fetch('/api/gifts/lucky/my-draws?limit=20', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json())
+                ]);
+                const seed = seedRes.data || {};
+                const draws = drawsRes.data || [];
+                body.innerHTML = `
+                    <div class="lucky-gift-verify-seed">
+                        <p>هاش بذرة الخادم الحالية (قبل التدوير لا يمكن التحقق منها بعد):</p>
+                        <code class="lucky-gift-verify-hash">${escapeHtml(seed.serverSeedHash || '')}</code>
+                        <label>بذرة العميل (يمكنك تعديلها):</label>
+                        <div style="display:flex;gap:6px;">
+                            <input type="text" id="lucky-client-seed-input" class="lucky-gift-verify-input" value="${escapeHtml(seed.clientSeed || '')}" maxlength="64">
+                            <button type="button" id="lucky-client-seed-save" class="lucky-gift-rules-verify-btn">حفظ</button>
+                        </div>
+                        <button type="button" id="lucky-seed-rotate-btn" class="lucky-gift-rules-verify-btn">🔄 تدوير البذرة (يكشف القديمة للتحقق)</button>
+                        <div id="lucky-seed-rotate-result"></div>
+                    </div>
+                    <h4>آخر سحوباتك</h4>
+                    ${!draws.length ? '<p class="lucky-gift-rules-note">لا توجد سحوبات بعد</p>' : `
+                    <table class="lucky-gift-rules-table"><thead><tr><th>المضاعف</th><th>الربح</th><th>الوقت</th><th></th></tr></thead><tbody>
+                        ${draws.map(d => `
+                            <tr>
+                                <td dir="ltr">×${d.drawnMultiplier}</td>
+                                <td>${(d.winAmount || 0).toLocaleString('en-US')}</td>
+                                <td>${new Date(d.createdAt).toLocaleString('ar-SA')}</td>
+                                <td><button type="button" class="lucky-gift-rules-verify-btn" data-verify-log="${d._id}">تحقّق</button></td>
+                            </tr>
+                            <tr class="lucky-gift-verify-result-row" data-verify-row-for="${d._id}" style="display:none;"><td colspan="4"></td></tr>
+                        `).join('')}
+                    </tbody></table>`}
+                `;
+                body.querySelector('#lucky-client-seed-save').addEventListener('click', async () => {
+                    const val = body.querySelector('#lucky-client-seed-input').value.trim();
+                    if (!val) return;
+                    try {
+                        const r = await fetch('/api/gifts/lucky/seed/client', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ clientSeed: val }) });
+                        const j = await r.json();
+                        if (!r.ok || j.status !== 'success') throw new Error(j.message);
+                        if (typeof showNotification === 'function') showNotification('تم حفظ بذرة العميل', 'success');
+                    } catch (e) { if (typeof showNotification === 'function') showNotification(e.message || 'فشل الحفظ', 'error'); }
+                });
+                body.querySelector('#lucky-seed-rotate-btn').addEventListener('click', async () => {
+                    try {
+                        const r = await fetch('/api/gifts/lucky/seed/rotate', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+                        const j = await r.json();
+                        if (!r.ok || j.status !== 'success') throw new Error(j.message);
+                        const revealed = j.data || {};
+                        body.querySelector('#lucky-seed-rotate-result').innerHTML = `
+                            <p class="lucky-gift-rules-note">البذرة القديمة المكشوفة الآن (للتحقق من سحوباتك السابقة):</p>
+                            <code class="lucky-gift-verify-hash">serverSeed: ${escapeHtml(revealed.revealedServerSeed || '')}</code>
+                            <code class="lucky-gift-verify-hash">serverSeedHash: ${escapeHtml(revealed.revealedServerSeedHash || '')}</code>
+                        `;
+                        render();
+                    } catch (e) { if (typeof showNotification === 'function') showNotification(e.message || 'فشل التدوير', 'error'); }
+                });
+                body.querySelectorAll('[data-verify-log]').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        const logId = btn.dataset.verifyLog;
+                        const row = body.querySelector(`[data-verify-row-for="${logId}"]`);
+                        row.style.display = '';
+                        row.querySelector('td').innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                        try {
+                            const r = await fetch(`/api/gifts/lucky/verify/${logId}`, { headers: { Authorization: `Bearer ${token}` } });
+                            const j = await r.json();
+                            if (!r.ok || j.status !== 'success') throw new Error(j.message);
+                            const d = j.data;
+                            row.querySelector('td').innerHTML = d.verifiable
+                                ? `<span style="color:${d.matches ? '#22c55e' : '#ef4444'}">${d.matches ? '✓ مطابق' : '✗ غير مطابق'}</span> — roll محسوب: ${d.recomputedRoll} / مسجَّل: ${d.recordedRoll}`
+                                : `<span class="lucky-gift-rules-note">${escapeHtml(d.reason || 'دوِّر بذرتك أولاً للتحقق من هذه السحبة')}</span>`;
+                        } catch (e) { row.querySelector('td').textContent = e.message || 'فشل التحقق'; }
+                    });
+                });
+            } catch (e) {
+                body.innerHTML = `<p class="lucky-gift-rules-error">تعذّر تحميل بيانات التحقق الآن</p>`;
+            }
+        }
+        render();
     }
 
     // ✅ ×1-×5: عملات تطير فعلياً نحو زر الهدايا (الهدف المفتوح إن وُجد، وإلا أيقونة الرصيد
@@ -360,7 +466,7 @@
     }
 
     window.LuckyGiftUI = {
-        bannerHTML, wireBannerControls, openRulesSheet, showResultEffect, showBatchResultEffect,
+        bannerHTML, wireBannerControls, openRulesSheet, openVerifySheet, showResultEffect, showBatchResultEffect,
         appendRoomChatLuckyLine, showTopRoomBanner, showGlobalMarquee, playLuckySound, playCoinClinks, flyCoinsToTarget
     };
 })();

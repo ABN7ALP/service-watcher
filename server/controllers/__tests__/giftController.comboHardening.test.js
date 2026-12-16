@@ -60,9 +60,17 @@ function cloneDb(db) {
 // mongoose.startSession حقيقي بالاختبار) لا تحتاج محاكاة تراجع — السلوك الذري الحقيقي
 // (findOneAndUpdate الشرطي) يمنع أي كتابة جزئية أصلاً بلا حاجة لـsnapshot/restore هنا
 function makeFakeSession(dbRef) {
+    // 🛡️ PR #200 review (بند 0): giftController الآن يستخدم runMoneyTransaction (بدء/التزام/
+    // إجهاض يدوي صريح) بدل session.withTransaction — المحاكاة هنا تلتقط لقطة عند startTransaction
+    // وتُعيدها فقط عند abortTransaction (لا كل خطأ، بل فقط ما لا يُلتزَم فعلياً)، بنفس سلوك
+    // التراجع الحقيقي الذي كانت withTransaction تحاكيه سابقاً
+    let snapshot = null;
     return {
+        startTransaction: () => { snapshot = dbRef ? cloneDb(dbRef) : null; },
+        commitTransaction: async () => {},
+        abortTransaction: async () => { if (dbRef && snapshot) Object.assign(dbRef, snapshot); },
         withTransaction: async (fn) => {
-            const snapshot = dbRef ? cloneDb(dbRef) : null;
+            snapshot = dbRef ? cloneDb(dbRef) : null;
             try {
                 await fn();
             } catch (error) {
