@@ -1018,7 +1018,7 @@ exports.getLuckyOddsHistory = async (req, res) => {
 };
 
 // 🛡️ بند A4: إعادة فتح فئة أوقفها الاحتياطي تلقائياً — يدوي عمداً بعد تدقيق إداري للصندوق
-// (راجع luckyReserve.ensureReserveForBatch)، لا إعادة فتح تلقائية تمنع استنزافاً متكرراً صامتاً
+// (راجع luckyReserve.ensureReserveForUnit)، لا إعادة فتح تلقائية تمنع استنزافاً متكرراً صامتاً
 exports.resumeLuckyGiftTier = async (req, res) => {
   try {
     const LuckyGiftPool = require('../models/LuckyGiftPool');
@@ -1102,6 +1102,7 @@ exports.getLuckyGiftOverview = async (req, res) => {
     const LuckyGiftLog = require('../models/LuckyGiftLog');
     const { getActiveTable } = require('../utils/luckyOddsSeed');
     const { getTierMonitoring } = require('../utils/luckyMonitoring');
+    const { getTierMinSafeReserve, getTierRecommendedReserve } = require('../utils/luckyReserve');
 
     const tiers = ['normal', 'medium', 'premium'];
     const [pools, activeTables, monitoring] = await Promise.all([
@@ -1109,6 +1110,17 @@ exports.getLuckyGiftOverview = async (req, res) => {
       Promise.all(tiers.map((tier) => getActiveTable(tier, 'base'))),
       Promise.all(tiers.map((tier) => getTierMonitoring(tier)))
     ]);
+    // 🛡️ PR #200 review (بند 1): الحد الأدنى (أرخص هدية×أعلى مضاعف — دونه تتوقف الفئة تلقائياً)
+    // والاحتياطي المُوصى به (أغلى هدية×أعلى مضاعف — يغطي أي طلب مفرد) لكل فئة، لعرضهما بالإدارة
+    const reserveInfo = await Promise.all(tiers.map(async (tier, i) => {
+      const oddsTable = activeTables[i];
+      if (!oddsTable) return { tier, minSafeReserve: null, recommendedReserve: null };
+      const [minInfo, recInfo] = await Promise.all([
+        getTierMinSafeReserve({ tier, oddsTable }),
+        getTierRecommendedReserve({ tier, oddsTable })
+      ]);
+      return { tier, minSafeReserve: minInfo.minSafeReserve, recommendedReserve: recInfo.recommendedReserve };
+    }));
 
     const recentBigWins = await LuckyGiftLog.find({ paidMultiplier: { $gte: 10 } })
       .sort({ createdAt: -1 })
@@ -1119,7 +1131,14 @@ exports.getLuckyGiftOverview = async (req, res) => {
     res.json({
       success: true,
       activeTables,
-      pools: pools.map((p) => ({ tier: p.tier, poolBalance: p.poolBalance, paused: p.paused, pausedReason: p.pausedReason, pausedAt: p.pausedAt })),
+      pools: pools.map((p) => {
+        const r = reserveInfo.find((x) => x.tier === p.tier) || {};
+        return {
+          tier: p.tier, poolBalance: p.poolBalance, paused: p.paused, pausedReason: p.pausedReason, pausedAt: p.pausedAt,
+          minSafeReserve: r.minSafeReserve, recommendedReserve: r.recommendedReserve,
+          belowMinSafeReserve: r.minSafeReserve != null && p.poolBalance < r.minSafeReserve
+        };
+      }),
       monitoring,
       recentBigWins: recentBigWins.map((w) => ({
         user: w.sender?.username || '-',

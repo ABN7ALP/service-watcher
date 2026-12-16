@@ -10,7 +10,7 @@
 jest.mock('../../utils/linkageService', () => ({ areLinked: jest.fn().mockResolvedValue(false) }));
 jest.mock('../../utils/luckyGiftEngine', () => ({ drawAndReserveWin: jest.fn() }));
 jest.mock('../../utils/luckyOddsSeed', () => ({ getActiveTable: jest.fn() }));
-jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForBatch: jest.fn().mockResolvedValue({}) }));
+jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForUnit: jest.fn().mockResolvedValue({}) }));
 jest.mock('../../utils/luckySpendLimit', () => ({ enforceDailySpendLimit: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../../models/VoiceRoom', () => ({ findById: jest.fn(() => ({ select: () => Promise.resolve(null) })) }));
 

@@ -51,13 +51,23 @@ describe('validateOddsTable', () => {
         expect(() => validateOddsTable('normal', table)).toThrow(/80/);
     });
 
-    test('host + room + RTP > 97٪ (هامش المنصة الأدنى 3٪): يُرفَض', () => {
-        // RTP صغيرة (~2%) لكن hostPct/roomPct مرتفعان جداً هنا عمداً فيتجاوز المجموع 97٪
+    test('host + room + pool > 97٪ (هامش المنصة الأدنى 3٪): يُرفَض', () => {
+        // RTP صغيرة (~2%) لكن poolPct نفسه مرتفع جداً هنا عمداً فيتجاوز host+room+pool الـ97٪
         const table = baseTable({
             odds: [{ multiplier: 0, ppm: 980_000 }, { multiplier: 1, ppm: 20_000 }],
             hostPct: 0.50, roomPct: 0.48, poolPct: 0.90
         });
         expect(() => validateOddsTable('normal', table)).toThrow(/97/);
+    });
+
+    // 🛡️ PR #200 review (بند 2 — BLOCKER): الفحص الآن على poolPct مباشرة لا RTP المحسوبة —
+    // premium الحالي (host 10٪ + room 2٪ + pool 86٪ = 98٪) كان يمر بالخطأ قديماً لأن RTP<poolPct
+    // دوماً، فهامش المنصة الحقيقي (100-98=2٪) كان أقل من الحد الأدنى المطلوب (3٪) دون أن يُكتشَف
+    test('مثال premium الحقيقي: host 10٪ + room 2٪ + pool 86٪ = 98٪ يُرفَض، و85٪ يمر', () => {
+        const rejected = baseTable({ hostPct: 0.10, roomPct: 0.02, poolPct: 0.86 });
+        expect(() => validateOddsTable('premium', rejected)).toThrow(/97/);
+        const accepted = baseTable({ hostPct: 0.10, roomPct: 0.02, poolPct: 0.85 });
+        expect(() => validateOddsTable('premium', accepted)).not.toThrow();
     });
 
     test('بلا سبب: يُرفَض', () => {
@@ -66,9 +76,10 @@ describe('validateOddsTable', () => {
     });
 
     test('ساعة الحظ (kind=luckyHour): سقف صلب 85٪ بصرف النظر عن الفئة', () => {
-        const at85 = baseTable({ odds: [{ multiplier: 0, ppm: 150_000 }, { multiplier: 1, ppm: 850_000 }], hostPct: 0.10, roomPct: 0.02, poolPct: 0.95 });
+        // RTP=84.9٪ (أقل قليلاً من poolPct=85٪ — الشرط pool>RTP صارم)، وhost+room+pool=97٪ بالضبط
+        const at85 = baseTable({ odds: [{ multiplier: 0, ppm: 151_000 }, { multiplier: 1, ppm: 849_000 }], hostPct: 0.10, roomPct: 0.02, poolPct: 0.85 });
         expect(() => validateOddsTable('normal', at85, 'luckyHour')).not.toThrow();
-        const over85 = baseTable({ odds: [{ multiplier: 0, ppm: 140_000 }, { multiplier: 1, ppm: 860_000 }], hostPct: 0.10, roomPct: 0.02, poolPct: 0.95 });
+        const over85 = baseTable({ odds: [{ multiplier: 0, ppm: 140_000 }, { multiplier: 1, ppm: 860_000 }], hostPct: 0.10, roomPct: 0.02, poolPct: 0.86 });
         expect(() => validateOddsTable('normal', over85, 'luckyHour')).toThrow(/الحد الأقصى/);
     });
 });

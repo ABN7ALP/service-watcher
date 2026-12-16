@@ -3,7 +3,7 @@
 // بعد السحب — نفس الجدول للجميع دوماً". يختبر هذا الملف: (1) "المُنفِق الثقيل" (heavy spender)
 // يحصل على كامل ربحه المسحوب دوماً طالما الصندوق يغطيه (لا perWinCap يُخفِّضه بعد اليوم)، (2)
 // الربح = price × multiplier بالضبط، لا أي قيمة مُقرَّبة/مُخفَّضة، (3) حجز الصندوق الذرّي يرفض
-// (لا يُخفِّض) حين لا يكفي الصندوق — المستدعي (luckyReserve.ensureReserveForBatch) هو من يضمن
+// (لا يُخفِّض) حين لا يكفي الصندوق — المستدعي (luckyReserve.ensureReserveForUnit) هو من يضمن
 // عدم الوصول لهذه الحالة أصلاً؛ هذا الاختبار يُثبِت أن الكود هنا نفسه لا "يُصلِح" الأمر بتخفيض
 const { drawAndReserveWin } = require('../luckyGiftEngine');
 const LuckyGiftPool = require('../../models/LuckyGiftPool');

@@ -67,7 +67,9 @@ const adminLogSchema = new mongoose.Schema({
       'seed_lucky_gift_pool',
       'create_lucky_odds_version',
       'lucky_tier_auto_paused',
-      'lucky_tier_resume'
+      'lucky_tier_resume',
+      // 🛡️ PR #200 review (بند 1): تحذير دفعة كبيرة توقّفت جزئياً دون إيقاف الفئة كلها
+      'lucky_reserve_warning'
     ]
   },
   targetUser: {

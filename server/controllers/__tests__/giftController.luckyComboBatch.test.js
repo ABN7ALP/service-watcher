@@ -10,7 +10,7 @@ jest.useFakeTimers();
 jest.mock('../../utils/linkageService', () => ({ areLinked: jest.fn().mockResolvedValue(false) }));
 jest.mock('../../utils/luckyGiftEngine', () => ({ drawAndReserveWin: jest.fn() }));
 jest.mock('../../utils/luckyOddsSeed', () => ({ getActiveTable: jest.fn() }));
-jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForBatch: jest.fn().mockResolvedValue({}) }));
+jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForUnit: jest.fn().mockResolvedValue({}) }));
 jest.mock('../../utils/luckySpendLimit', () => ({ enforceDailySpendLimit: jest.fn().mockResolvedValue(undefined) }));
 
 const mongoose = require('mongoose');
@@ -108,7 +108,12 @@ function wireMocks(db) {
         return [stored];
     });
     jest.spyOn(GiftComboTx, 'findOne').mockImplementation((filter) => chainable(db.comboTx.get(filter.key) || null));
+    // 🛡️ PR #200 review (بند 0): giftController الآن يستخدم runMoneyTransaction (بدء/التزام/
+    // إجهاض يدوي) بدل session.withTransaction — المحاكاة هنا تُمرِّر نفس الجلسة الوهمية لـfn
     jest.spyOn(mongoose, 'startSession').mockImplementation(async () => ({
+        startTransaction: () => {},
+        commitTransaction: async () => {},
+        abortTransaction: async () => {},
         withTransaction: async (fn) => { await fn(); },
         endSession: async () => {}
     }));

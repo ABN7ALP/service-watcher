@@ -145,8 +145,8 @@
                 <p>كل إرسال: ${Math.round(hostPct * 100)}٪ ألماس للمضيف دائماً، ولك فرصة ربح كوينز بالمضاعفات التالية (الجدول نفسه لكل المستخدمين دائماً، ما يُسحَب يُدفَع كاملاً بلا أي تخفيض لاحق).
                 العائد النظري للمرسل (RTP): ${(rtp * 100).toFixed(2)}٪ — نسخة الجدول v${version}.
                 الكوينز الرابحة تُصرف هدايا ولا تُسحب نقداً.</p>
-                <table class="lucky-gift-rules-table"><thead><tr><th>المضاعف</th><th>الاحتمال (ppm)</th></tr></thead><tbody>
-                    ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td dir="ltr">${o.ppm.toLocaleString('en-US')} / 1,000,000</td></tr>`).join('')}
+                <table class="lucky-gift-rules-table"><thead><tr><th>المضاعف</th><th>الاحتمال</th></tr></thead><tbody>
+                    ${odds.map(o => `<tr><td dir="ltr">×${o.multiplier}</td><td dir="ltr">${(o.ppm / 10000).toFixed(3)}٪</td></tr>`).join('')}
                 </tbody></table>
                 <button type="button" class="lucky-gift-rules-verify-btn" id="lucky-gift-open-verify">🔍 تحقّق من النتائج</button>
                 <p class="lucky-gift-rules-note">للبالغين 18+ فقط.</p>

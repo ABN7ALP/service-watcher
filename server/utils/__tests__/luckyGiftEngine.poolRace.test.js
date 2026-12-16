@@ -88,7 +88,7 @@ describe('drawAndReserveWin — صندوق مشترك بين إرسالات مت
 
         // ✅ جدول حتمي = ربح مضمون 100٪ بكل سحبة — لا تخفيض بعد اليوم (راجع رأس الملف)، فالسحبات
         // الزائدة عن طاقة الصندوق تُرفَض صراحة (LUCKY_POOL_RACE) بدل أن تُصفَّر بصمت. هذا هو
-        // الضمان الذي يحمي صندوقاً مشتركاً تحت تزامن حقيقي الآن أن ensureReserveForBatch (طبقة
+        // الضمان الذي يحمي صندوقاً مشتركاً تحت تزامن حقيقي الآن أن ensureReserveForUnit (طبقة
         // أعلى، مختبَرة بـluckyReserve.test.js) يمنع الوصول لهذه الحالة أصلاً بفحص مسبق قبل الخصم
         const calls = Array.from({ length: 10 }, (_, i) => (async () => {
             const realSession = await mongoose.startSession();

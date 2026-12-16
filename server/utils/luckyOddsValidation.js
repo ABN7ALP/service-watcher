@@ -44,8 +44,12 @@ function validateOddsTable(tierKey, cfg, kind = 'base') {
     if (hostPct + rtp * 0.70 > 0.80) {
         throw new Error(`فئة "${tierKey}": hostPct + RTP×0.70 (${((hostPct + rtp * 0.70) * 100).toFixed(2)}٪) يجب ألا يتجاوز 80٪`);
     }
-    if (hostPct + roomPct + rtp > 0.97) {
-        throw new Error(`فئة "${tierKey}": host+room+RTP (${((hostPct + roomPct + rtp) * 100).toFixed(2)}٪) يجب ألا يتجاوز 97٪ (هامش المنصة 3٪ على الأقل)`);
+    // 🛡️ PR #200 review (بند 2): هامش المنصة الحقيقي = 100٪ - (host+room+pool)، لا
+    // 100٪ - (host+room+RTP) — poolPct نفسه (لا RTP المحسوبة منه) هو الحصة الفعلية المحجوزة،
+    // فيُحتسَب هامش المنصة الأدنى (3٪) من مجموع hostPct+roomPct+poolPct مباشرة (premium
+    // الحالي 10+2+86=98٪ كان يمر بالخطأ لأن rtp<poolPct دوماً، فيجب أن يُرفَض الآن)
+    if (hostPct + roomPct + poolPct > 0.97) {
+        throw new Error(`فئة "${tierKey}": host+room+pool (${((hostPct + roomPct + poolPct) * 100).toFixed(2)}٪) يجب ألا يتجاوز 97٪ (هامش المنصة 3٪ على الأقل)`);
     }
     if (!cfg.reason || !String(cfg.reason).trim()) {
         throw new Error(`فئة "${tierKey}": سبب التعديل مطلوب`);

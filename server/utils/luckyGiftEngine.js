@@ -8,8 +8,8 @@ const provablyFair = require('./provablyFair');
 // يُدفَع — ربح مسحوب لا يُصفَّر ولا يُخفَّض أبداً بعد السحب". هذا الملف أُعيدت كتابته بالكامل:
 // لا perWinCap ولا downgradeToAffordable (كانا يُخفِّضان الربح المسحوب فعلياً بصمت — بالضبط ما
 // رُفض بـPR #199 للسقف اليومي، ويُرفض الآن جذرياً هنا أيضاً لكل تخفيض بعد السحب). الضمان الوحيد
-// الآن هو "قبل الخصم": luckyReserve.ensureReserveForBatch يرفض الدفعة بأكملها قبل أي خصم لو لم
-// يحتمل الصندوق أسوأ احتمال نظري لها — فلا يصل التنفيذ هنا أصلاً لو كان الاحتياطي غير كافٍ
+// الآن هو "قبل الخصم": luckyReserve.ensureReserveForUnit يرفض الوحدة قبل خصمها لو لم يحتمل
+// الصندوق أسوأ احتمال نظري لها — فلا يصل التنفيذ هنا أصلاً لو كان الاحتياطي غير كافٍ لهذي الوحدة
 async function drawAndReserveWin({ tier, oddsTable, price, userId, session }) {
     const { serverSeed, serverSeedHash, clientSeed, nonce } = await LuckySeed.consumeNonce(userId, session);
     const roll = provablyFair.rollPpm(serverSeed, clientSeed, nonce, 'lucky');
@@ -18,7 +18,7 @@ async function drawAndReserveWin({ tier, oddsTable, price, userId, session }) {
 
     if (win > 0) {
         // 🛡️ أمان تزامن: شرط $gte ذرّي + تضارب كتابة حقيقي بمعاملة Mongo (نفس نمط purchaseFrame) —
-        // هذا يجب ألا يُرفَض عملياً أبداً بفضل ensureReserveForBatch المسبق؛ لو رُفض فعلاً (تزامن
+        // هذا يجب ألا يُرفَض عملياً أبداً بفضل ensureReserveForUnit المسبق؛ لو رُفض فعلاً (تزامن
         // دفعتين كبيرتين معاً) تُسقَط المعاملة بأكملها (لا جزء منها يُلتزَم)، فلا "خصم ثم تصفير"
         const poolUpdate = await LuckyGiftPool.findOneAndUpdate(
             { tier, poolBalance: { $gte: win } },

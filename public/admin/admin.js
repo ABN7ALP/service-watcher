@@ -1358,6 +1358,11 @@ class AdminDashboard {
                 <input type="number" class="form-control" style="width:140px;" placeholder="المبلغ" data-topup-amount="${tierKey}" min="1">
                 <button type="button" class="btn btn-primary btn-sm" data-topup-tier="${tierKey}"><i class="fas fa-plus"></i> إضافة رصيد للصندوق</button>
             </div>
+            ${pool?.minSafeReserve != null ? `
+            <div style="margin-top:8px;font-size:13px;color:${pool.belowMinSafeReserve ? '#f87171' : '#9ca3af'};">
+                ${pool.belowMinSafeReserve ? '⚠️ ' : ''}الحد الأدنى للاحتياطي (دونه تتوقف الفئة تلقائياً): ${pool.minSafeReserve.toLocaleString('en-US')} كوينز
+                · الاحتياطي المُوصى به (يغطي أي طلب مفرد): ${(pool.recommendedReserve || 0).toLocaleString('en-US')} كوينز
+            </div>` : ''}
         </div>`;
     }
 

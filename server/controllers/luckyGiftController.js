@@ -12,7 +12,7 @@ const linkageService = require('../utils/linkageService');
 const { applyLuckyUnit, computeAge } = require('../utils/luckyGiftUnit');
 const { isGiftSendRateLimited } = require('../utils/giftRateLimiter');
 const { getActiveTable } = require('../utils/luckyOddsSeed');
-const { ensureReserveForBatch } = require('../utils/luckyReserve');
+const { ensureReserveForUnit } = require('../utils/luckyReserve');
 const { enforceDailySpendLimit } = require('../utils/luckySpendLimit');
 
 const LUCKY_TIERS = ['normal', 'medium', 'premium'];
@@ -107,7 +107,7 @@ exports.sendLuckyGift = async (req, res) => {
         let drawResult;
         try {
             await session.withTransaction(async () => {
-                await ensureReserveForBatch({ tier, price, qty: 1, oddsTable, session });
+                await ensureReserveForUnit({ tier, price, oddsTable, session });
                 await enforceDailySpendLimit({ userId: senderId, dailyLimit: sender.luckyGiftDailyLimit, batchCost: price, session });
                 drawResult = await applyLuckyUnit({
                     senderId, receiverId, roomOwnerId, tier, oddsTable, price, linked, session, gift, roomId: cleanRoomId
