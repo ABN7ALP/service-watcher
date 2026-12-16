@@ -19873,6 +19873,21 @@ function createComboSender({ buildPayload, onBalance, onFail }) {
                 setTimeout(() => sendBatch(mySeq, taps, cost, attempt + 1), GFX_COMBO_RETRY_DELAYS_MS[attempt]);
                 return;
             }
+            // 🛡️ هوت فيكس إنتاج (PR #200 review — بند 0): مهلة ack حقيقية (err، لا رفض صريح
+            // بردّ وصل فعلاً من الخادم) بعد استنفاد كل إعادات المحاولة لا تعني فشل الدفعة —
+            // قد تكون التزمت فعلاً بالخادم والردّ وحده ضاع/تأخّر بالشبكة. نسأل الخادم عن حالة
+            // الدفعة الحقيقية بنفس مفتاحها (gift:combo-status) قبل أي توست استرداد؛ توست
+            // الاسترداد يظهر فقط لو أكّد الخادم صراحة أنه لم يجد الدفعة (لم تُخصَم فعلاً)
+            if (err && !res) {
+                socket.timeout(6000).emit('gift:combo-status', { comboId, seq: mySeq }, (statusErr, statusRes) => {
+                    if (!statusErr && statusRes?.ok && statusRes.found) {
+                        settle(taps, cost, null, { ok: true, balanceAfter: statusRes.balanceAfter, ...(statusRes.resultPayload || {}) });
+                    } else {
+                        settle(taps, cost, err, res);
+                    }
+                });
+                return;
+            }
             settle(taps, cost, err, res);
         });
     }
