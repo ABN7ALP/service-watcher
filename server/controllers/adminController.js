@@ -1026,11 +1026,30 @@ exports.resumeLuckyGiftTier = async (req, res) => {
     if (!['normal', 'medium', 'premium'].includes(tier)) {
       return res.status(400).json({ success: false, message: 'فئة غير صالحة' });
     }
-    const pool = await LuckyGiftPool.findOneAndUpdate(
+
+    // 🛡️ PR #200 review (بند 2): رفض الاستئناف إن كان الاحتياطي ما زال دون الحد الأدنى —
+    // استئناف فئة لا يغطيها الصندوق بعد يُعيد إيقافها فوراً عند أول وحدة (راجع ensureReserveForUnit)
+    const pool = await LuckyGiftPool.getOrCreate(tier);
+    const { getActiveTable } = require('../utils/luckyOddsSeed');
+    const { getTierMinSafeReserve } = require('../utils/luckyReserve');
+    const oddsTable = await getActiveTable(tier, 'base');
+    if (oddsTable) {
+      const { minSafeReserve } = await getTierMinSafeReserve({ tier, oddsTable });
+      if (pool.poolBalance < minSafeReserve) {
+        const missing = minSafeReserve - pool.poolBalance;
+        return res.status(400).json({
+          success: false, code: 'RESERVE_TOO_LOW',
+          message: `لا يمكن استئناف فئة "${tier}" — الاحتياطي ما زال دون الحد الأدنى (${minSafeReserve.toLocaleString('en-US')}). يلزم شحن ${missing.toLocaleString('en-US')} عملة إضافية قبل الاستئناف`,
+          minSafeReserve, poolBalance: pool.poolBalance, missing
+        });
+      }
+    }
+
+    const updated = await LuckyGiftPool.findOneAndUpdate(
       { tier }, { $set: { paused: false, pausedReason: '', pausedAt: null } }, { new: true, upsert: true }
     );
     await AdminLog.logAction({ admin: req.admin._id, action: 'lucky_tier_resume', details: { tier }, severity: 'warning', ipAddress: req.ip });
-    res.json({ success: true, message: `تم استئناف فئة "${tier}"`, pool });
+    res.json({ success: true, message: `تم استئناف فئة "${tier}"`, pool: updated });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

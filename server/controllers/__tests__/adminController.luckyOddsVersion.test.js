@@ -4,6 +4,7 @@
 // يُعيد فتح فئة أوقفها الاحتياطي تلقائياً
 const LuckyOddsVersion = require('../../models/LuckyOddsVersion');
 const LuckyGiftPool = require('../../models/LuckyGiftPool');
+const Gift = require('../../models/Gift');
 const AdminLog = require('../../models/AdminLog');
 const adminController = require('../adminController');
 
@@ -63,10 +64,19 @@ describe('updateLuckyGiftTiers — نسخة جديدة غير قابلة للت�
     });
 });
 
+// أعلى مضاعف بـVALID_ODDS أعلاه هو ×100 — الحد الأدنى الآمن لكل هدية = سعرها × 100 (راجع ensureReserveForUnit)
+function mockCheapestGiftPrice(price) {
+    const chain = { sort: () => chain, select: () => chain, session: () => chain, lean: () => Promise.resolve(price == null ? null : { price }) };
+    return jest.spyOn(Gift, 'findOne').mockReturnValue(chain);
+}
+
 describe('resumeLuckyGiftTier', () => {
     afterEach(() => jest.restoreAllMocks());
 
-    test('يُعيد paused إلى false ويسجّل AdminLog', async () => {
+    test('الاحتياطي فوق الحد الأدنى: يُعيد paused إلى false ويسجّل AdminLog', async () => {
+        jest.spyOn(LuckyGiftPool, 'getOrCreate').mockResolvedValue({ tier: 'normal', paused: true, poolBalance: 1_000_000 });
+        jest.spyOn(LuckyOddsVersion, 'getActive').mockResolvedValue({ version: 1, odds: VALID_ODDS });
+        mockCheapestGiftPrice(1); // الحد الأدنى = 1×100 = 100 ≤ 1,000,000
         const updateSpy = jest.spyOn(LuckyGiftPool, 'findOneAndUpdate').mockResolvedValue({ tier: 'normal', paused: false });
         const logSpy = jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
 
@@ -77,5 +87,26 @@ describe('resumeLuckyGiftTier', () => {
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
         expect(updateSpy).toHaveBeenCalledWith({ tier: 'normal' }, expect.objectContaining({ $set: { paused: false, pausedReason: '', pausedAt: null } }), expect.anything());
         expect(logSpy).toHaveBeenCalledWith(expect.objectContaining({ action: 'lucky_tier_resume' }));
+    });
+
+    // 🛡️ PR #200 review (بند 2): استئناف فئة لا يغطيها الصندوق بعد يُعيد إيقافها فوراً عند أول
+    // وحدة — يُرفَض الاستئناف نفسه بدل ذلك، مع إظهار المبلغ الناقص بالضبط
+    test('الاحتياطي ما زال دون الحد الأدنى: يُرفَض 400 ولا يُستأنَف، ويُظهر المبلغ الناقص', async () => {
+        jest.spyOn(LuckyGiftPool, 'getOrCreate').mockResolvedValue({ tier: 'medium', paused: true, poolBalance: 50_000 });
+        jest.spyOn(LuckyOddsVersion, 'getActive').mockResolvedValue({ version: 1, odds: VALID_ODDS });
+        mockCheapestGiftPrice(1_000); // الحد الأدنى = 1,000×100 = 100,000 > 50,000
+        const updateSpy = jest.spyOn(LuckyGiftPool, 'findOneAndUpdate');
+        const logSpy = jest.spyOn(AdminLog, 'logAction').mockResolvedValue({});
+
+        const req = mockReq({ params: { tier: 'medium' } });
+        const res = mockRes();
+        await adminController.resumeLuckyGiftTier(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+            success: false, code: 'RESERVE_TOO_LOW', minSafeReserve: 100_000, poolBalance: 50_000, missing: 50_000
+        }));
+        expect(updateSpy).not.toHaveBeenCalled();
+        expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'lucky_tier_resume' }));
     });
 });

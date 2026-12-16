@@ -1401,13 +1401,16 @@ class AdminDashboard {
         const sumOk = sumPpm === 1_000_000;
         const rtpOk = rtp < poolPct;
         const goldenOk = (hostPct + rtp * 0.70) <= 0.80;
-        const floorOk = (hostPct + roomPct + rtp) <= 0.97;
+        // 🛡️ PR #200 review (بند 3): الحد 97% بالخادم يستخدم poolPct الفعلي (حصة الصندوق المُعلَنة)
+        // لا RTP (العائد الفعلي المحسوب من الاحتمالات) — كانا يتطابقان غالباً لكنهما مفهومان مختلفان
+        // (poolPct ≥ RTP دوماً بالتصميم)، فاستخدام RTP هنا كان يعرض نتيجة أكثر تساهلاً من الخادم
+        const floorOk = (hostPct + roomPct + poolPct) <= 0.97;
         card.querySelector('[data-lucky-summary]').innerHTML = `
             <span style="color:${sumOk ? '#22c55e' : '#ef4444'}">مجموع ppm: ${sumPpm.toLocaleString('en-US')} ${sumOk ? '✓' : '✗ يجب أن يساوي 1,000,000'}</span>
             &nbsp;|&nbsp; <span>RTP: ${(rtp * 100).toFixed(3)}%</span>
             &nbsp;|&nbsp; <span style="color:${rtpOk ? '#22c55e' : '#ef4444'}">${rtpOk ? '✓' : '✗ يجب أن يكون أقل من poolPct'}</span>
             &nbsp;|&nbsp; <span style="color:${goldenOk ? '#22c55e' : '#ef4444'}">hostPct+RTP×0.70 ≤ 80% ${goldenOk ? '✓' : '✗'}</span>
-            &nbsp;|&nbsp; <span style="color:${floorOk ? '#22c55e' : '#ef4444'}">host+room+RTP ≤ 97% ${floorOk ? '✓' : '✗'}</span>
+            &nbsp;|&nbsp; <span style="color:${floorOk ? '#22c55e' : '#ef4444'}">host+room+pool ≤ 97% ${floorOk ? '✓' : '✗'}</span>
         `;
     }
 

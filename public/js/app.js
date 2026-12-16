@@ -8650,14 +8650,22 @@ async function showSettingsLuckyGiftLimitSheet() {
                 <p class="font-bold text-sm flex items-center gap-2"><i class="fas fa-hand-holding-dollar text-amber-400"></i> حد الإنفاق اليومي على هدايا الحظ</p>
                 <button id="close-settings-lucky-limit" class="profile-hub-icon-btn"><i class="fas fa-times"></i></button>
             </div>
-            <p class="text-[11px] text-gray-500 mb-3">يمنع إرسال هدايا حظ جديدة بعد تجاوز هذا المبلغ خلال اليوم (بتوقيت UTC). لا يؤثر إطلاقاً على أي ربح سبق وفزت به. اتركه فارغاً لإلغاء الحد.</p>
-            <input type="number" id="settings-lucky-limit-input" class="form-control" placeholder="بلا حد" min="0" style="width:100%;margin-bottom:10px;">
+            <p class="text-[11px] text-gray-500 mb-1">يمنع إرسال هدايا حظ جديدة بعد تجاوز هذا المبلغ خلال اليوم. لا يؤثر إطلاقاً على أي ربح سبق وفزت به. اتركه فارغاً لإلغاء الحد.</p>
+            <p id="settings-lucky-limit-reset-note" class="text-[11px] text-gray-500 mb-3"></p>
+            <input type="number" id="settings-lucky-limit-input" placeholder="بلا حد" min="0" class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-sm text-white mb-2.5 focus:ring-amber-500 focus:border-amber-500">
             <button id="settings-lucky-limit-save" class="profile-hub-settings-row" style="justify-content:center;"><i class="fas fa-check text-emerald-400"></i><span>حفظ</span></button>
         </div>
     `;
     document.body.appendChild(modal);
     modal.addEventListener('click', (e) => { if (e.target.id === 'settings-lucky-limit-sheet') modal.remove(); });
     document.getElementById('close-settings-lucky-limit').addEventListener('click', () => modal.remove());
+    // 🛡️ PR #200 review (بند 4): العدّاد بالخادم يوم تقويمي UTC (LuckyDailySpend.todayKey) —
+    // يُحسَب هنا منتصف الليل UTC التالي ويُعرَض بتوقيت الجهاز المحلي للمستخدم، لا "UTC" مجرّدة
+    const nextUtcMidnight = new Date(Date.UTC(
+        new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1
+    ));
+    const resetTimeLocal = nextUtcMidnight.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('settings-lucky-limit-reset-note').textContent = `يُعاد ضبط العدّاد يومياً عند الساعة ${resetTimeLocal} بتوقيتك المحلي`;
     const input = document.getElementById('settings-lucky-limit-input');
     const existing = (JSON.parse(localStorage.getItem('user')) || {}).luckyGiftDailyLimit;
     if (existing != null) input.value = existing;
