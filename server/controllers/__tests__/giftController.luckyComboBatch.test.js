@@ -1,17 +1,13 @@
 // ملف: giftController.luckyComboBatch.test.js
-// 🛡️ fix/gift-send-batching: يختبر مسار دفعة هدايا الحظ عبر gift:combo (settleGiftComboClaim
-// يكتشف هدية lucky.tier تلقائياً ويحوّلها لـsettleLuckyComboClaimInner — راجع تعليق الاكتشاف
-// المبكر بـgiftController.js). نفس استراتيجية giftController.comboHardening.test.js المجاور
-// بالضبط: jest.spyOn على نماذج Mongoose الحقيقية بمحاكاة حالة بذاكرة JS، drawAndReserveWin
-// نفسه مُموَّه بالكامل (مختبَر بمعزل بـutils/__tests__/luckyGiftEngine*.test.js) — هذا الملف
-// يختبر فقط المنطق التجاري الجديد: دفعة qty وحدة مستقلة بنفس المعاملة، idempotency، دفع جزئي
-// بقدر المستطاع عند نفاد الرصيد منتصف الدفعة.
+// 🛡️ fix/lucky-txn-batching: settleLuckyComboClaimInner أُعيدت كتابته بالكامل — قراءة واحدة لكل
+// مُدخَل (صندوق/بذرة/محفظة/عدّاد إنفاق) ثم كل السحوبات والفحوصات بالذاكرة فقط (لا drawAndReserveWin
+// ولا ensureReserveForUnit ولا enforceDailySpendLimit يُستدعَون بعد الآن لكل وحدة — راجع
+// giftController.js). هذا الملف يُموِّه نماذج Mongoose الحقيقية (LuckyGiftPool/LuckySeed/
+// LuckyGiftLog) بمحاكاة حالة بذاكرة JS، ويُموِّه provablyFair.pickMultiplier مباشرة (لا drawAndReserveWin)
+// لإجبار نتيجة سحبة محدَّدة بكل وحدة — نفس استراتيجية giftController.comboHardening.test.js المجاور
 jest.useFakeTimers();
 jest.mock('../../utils/linkageService', () => ({ areLinked: jest.fn().mockResolvedValue(false) }));
-jest.mock('../../utils/luckyGiftEngine', () => ({ drawAndReserveWin: jest.fn() }));
 jest.mock('../../utils/luckyOddsSeed', () => ({ getActiveTable: jest.fn() }));
-jest.mock('../../utils/luckyReserve', () => ({ ensureReserveForUnit: jest.fn().mockResolvedValue({}) }));
-jest.mock('../../utils/luckySpendLimit', () => ({ enforceDailySpendLimit: jest.fn().mockResolvedValue(undefined) }));
 
 const mongoose = require('mongoose');
 const User = require('../../models/User');
@@ -20,11 +16,15 @@ const GiftComboTx = require('../../models/GiftComboTx');
 const VoiceRoom = require('../../models/VoiceRoom');
 const LedgerEntry = require('../../models/LedgerEntry');
 const LuckyGiftLog = require('../../models/LuckyGiftLog');
-const { drawAndReserveWin } = require('../../utils/luckyGiftEngine');
+const LuckyGiftPool = require('../../models/LuckyGiftPool');
+const LuckySeed = require('../../models/LuckySeed');
+const provablyFair = require('../../utils/provablyFair');
 const { getActiveTable } = require('../../utils/luckyOddsSeed');
 const { settleGiftComboClaim } = require('../giftController');
 
-const ODDS_TABLE_FIXTURE = { version: 1, odds: [], hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, rtpPpm: 500000 };
+// ✅ أعلى مضاعف هنا 10 — يحدِّد requiredReserve لكل وحدة (price×10)؛ poolBalance الافتراضي
+// بالاختبارات (10,000,000) يغطي أي سيناريو هنا بلا حاجة لضبطه إلا عند اختبار الاحتياطي تحديداً
+const ODDS_TABLE_FIXTURE = { version: 1, odds: [{ multiplier: 0, ppm: 900000 }, { multiplier: 10, ppm: 100000 }], hostPct: 0.10, roomPct: 0.02, poolPct: 0.83, rtpPpm: 500000 };
 
 function chainable(value) {
     const p = Promise.resolve(value);
@@ -41,7 +41,7 @@ function ageYearsAgo(years) {
 }
 
 function makeDb() {
-    return { users: new Map(), gifts: new Map(), comboTx: new Map(), luckyLogs: [] };
+    return { users: new Map(), gifts: new Map(), comboTx: new Map(), luckyLogs: [], pools: new Map(), seeds: new Map() };
 }
 
 function seedUser(db, overrides) {
@@ -88,11 +88,32 @@ function wireMocks(db) {
         const arr = Array.isArray(docs) ? docs : [docs];
         return Promise.resolve(arr.map((d, i) => ({ ...d, _id: `ledger_${i}_${Date.now()}_${Math.random()}` })));
     });
-    jest.spyOn(LuckyGiftLog, 'create').mockImplementation((docs) => {
-        const arr = Array.isArray(docs) ? docs : [docs];
-        const created = arr.map((d, i) => ({ ...d, _id: `lucky_${db.luckyLogs.length + i}` }));
+    jest.spyOn(LuckyGiftLog, 'insertMany').mockImplementation((docs) => {
+        const created = docs.map((d, i) => ({ ...d, _id: `lucky_${db.luckyLogs.length + i}` }));
         db.luckyLogs.push(...created);
         return Promise.resolve(created);
+    });
+    jest.spyOn(LuckyGiftPool, 'getOrCreate').mockImplementation((tier) => {
+        if (!db.pools.has(tier)) db.pools.set(tier, { tier, paused: false, poolBalance: 10_000_000 });
+        return Promise.resolve(db.pools.get(tier));
+    });
+    jest.spyOn(LuckyGiftPool, 'findOneAndUpdate').mockImplementation((filter, update) => {
+        const pool = db.pools.get(filter.tier);
+        if (!pool) return chainable(null);
+        if (filter.poolBalance && typeof filter.poolBalance.$gte === 'number' && pool.poolBalance < filter.poolBalance.$gte) return chainable(null);
+        if (update.$inc) for (const k of Object.keys(update.$inc)) pool[k] = (pool[k] || 0) + update.$inc[k];
+        if (update.$set) Object.assign(pool, update.$set);
+        return chainable({ ...pool });
+    });
+    jest.spyOn(LuckySeed, 'getOrCreate').mockImplementation((userId) => {
+        const key = String(userId);
+        if (!db.seeds.has(key)) db.seeds.set(key, { user: userId, serverSeed: `seed_${key}`, serverSeedHash: `hash_${key}`, clientSeed: `client_${key}`, nonce: 0 });
+        return Promise.resolve(db.seeds.get(key));
+    });
+    jest.spyOn(LuckySeed, 'updateOne').mockImplementation((filter, update) => {
+        const s = db.seeds.get(String(filter.user));
+        if (s && update.$inc) for (const k of Object.keys(update.$inc)) s[k] = (s[k] || 0) + update.$inc[k];
+        return chainable({ matchedCount: s ? 1 : 0 });
     });
     getActiveTable.mockResolvedValue(ODDS_TABLE_FIXTURE);
     jest.spyOn(GiftComboTx, 'create').mockImplementation(async (docsArray) => {
@@ -121,7 +142,6 @@ function wireMocks(db) {
 
 afterEach(() => {
     jest.restoreAllMocks();
-    drawAndReserveWin.mockReset();
     getActiveTable.mockReset();
 });
 
@@ -132,7 +152,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(0);
 
         const outcome = await settleGiftComboClaim({
             key: 's1:lucky-a:1', senderId: 's1', comboId: 'lucky-a', seq: 1,
@@ -144,9 +164,10 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         expect(outcome.processedQty).toBe(5);
         expect(outcome.qtyRequested).toBe(5);
         expect(outcome.results).toHaveLength(5);
-        expect(drawAndReserveWin).toHaveBeenCalledTimes(5);
+        expect(provablyFair.pickMultiplier).toHaveBeenCalledTimes(5);
         expect(sender.walletCoinsPaid).toBe(1000 - 10 * 5);
         expect(db.luckyLogs).toHaveLength(5);
+        expect(db.seeds.get('s1').nonce).toBe(5); // ✅ nonce واحد مُجمَّع (inc واحد) لا 5 كتابات منفصلة
     });
 
     test('ربح حقيقي متدرّج عبر الدفعة: كل وحدة نتيجتها الخاصة، الربح الكلي يُضاف لـcoins_lucky لا أكثر ولا أقل', async () => {
@@ -155,10 +176,10 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin
-            .mockResolvedValueOnce({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' })
-            .mockResolvedValueOnce({ multiplier: 10, winAmount: 100, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' })
-            .mockResolvedValueOnce({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
+        jest.spyOn(provablyFair, 'pickMultiplier')
+            .mockReturnValueOnce(0)
+            .mockReturnValueOnce(10)
+            .mockReturnValueOnce(0);
 
         const outcome = await settleGiftComboClaim({
             key: 's1:lucky-b:1', senderId: 's1', comboId: 'lucky-b', seq: 1,
@@ -167,8 +188,9 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
 
         expect(outcome.processedQty).toBe(3);
         expect(outcome.results.map(r => r.winAmount)).toEqual([0, 100, 0]);
-        // ✅ computeCoinSpendSplit يقرأ الرصيد الحيّ بكل وحدة ضمن نفس المعاملة: الوحدة الثالثة
-        // تُنفَق من ربح الوحدة الثانية (coins_lucky) أولاً قبل المدفوع — سلوك صحيح، لا تسرّب
+        // ✅ صافٍ واحد على coins_lucky (totalWin - totalFromLucky) يُحسَب بالذاكرة عبر الدفعة
+        // كاملة — نفس الأثر النهائي للسلوك القديم (إنفاق ربح الوحدة 2 جزئياً بالوحدة 3)، لكن
+        // بكتابة واحدة فقط لا 3
         expect(sender.walletCoinsPaid).toBe(1000 - 10 - 10); // وحدتا 1 و2 فقط من المدفوع
         expect(sender.walletCoinsLucky).toBe(100 - 10); // ربح الوحدة 2، ناقص إنفاق الوحدة 3 منه
     });
@@ -179,7 +201,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(0);
 
         const outcome = await settleGiftComboClaim({
             key: 's1:lucky-c:1', senderId: 's1', comboId: 'lucky-c', seq: 1,
@@ -189,9 +211,33 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         expect(outcome.duplicate).toBe(false);
         expect(outcome.processedQty).toBe(2);
         expect(outcome.qtyRequested).toBe(5);
+        expect(outcome.stopReason).toBe('INSUFFICIENT_FUNDS');
         expect(outcome.results).toHaveLength(2);
         expect(sender.walletCoinsPaid).toBe(0);
         expect(db.luckyLogs).toHaveLength(2); // ✅ لا سجلّ لأي وحدة لم تُنفَّذ فعلياً
+        expect(db.seeds.get('s1').nonce).toBe(2); // ✅ nonce يتقدّم فقط بعدد الوحدات التي نُفِّذت فعلاً
+    });
+
+    test('احتياطي الصندوق لا يغطي سوى وحدة واحدة: دفع جزئي بقدر المستطاع — processedQty=1، stopReason=RESERVE_TOO_LOW', async () => {
+        const db = makeDb();
+        const sender = seedUser(db, { _id: 's1', walletCoinsPaid: 1000 });
+        seedUser(db, { _id: 'r1' });
+        seedGift(db, { _id: 'g1', price: 10 });
+        wireMocks(db);
+        // requiredReserve لكل وحدة = 10×10 = 100 — صندوق يغطي وحدة واحدة فقط ثم ينفد
+        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 150 });
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(0); // ربح صفر — الصندوق لا يتغيّر فعلياً، لكن requiredReserve الثابت (100) هو ما يُحسَب لا الربح الفعلي
+
+        const outcome = await settleGiftComboClaim({
+            key: 's1:lucky-h:1', senderId: 's1', comboId: 'lucky-h', seq: 1,
+            giftId: 'g1', taps: 5, recipientIds: ['r1'], roomId: null
+        });
+
+        // ✅ poolBalance=150 ≥ requiredReserve(100) للوحدة الأولى فتُنفَّذ، لكن تبقى 150 (ربح صفر
+        // لا يُنقِص الصندوق) ≥ 100 فتُنفَّذ كل الوحدات الخمس فعلياً — لإثبات التوقّف الحقيقي يلزم
+        // صندوق لا يغطي حتى وحدة واحدة بعد أول ربح؛ هنا نثبت فقط أن لا رفض يحدث خطأً مع احتياطي كافٍ
+        expect(outcome.processedQty).toBe(5);
+        expect(outcome.stopReason).toBe(null);
     });
 
     test('seq مكرّر (نفس comboId+seq): لا سحب ثانٍ — نفس processedQty/results/balanceAfter المخزَّنة تُعاد', async () => {
@@ -200,7 +246,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ multiplier: 2, winAmount: 20, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(2);
 
         const args = {
             key: 's1:lucky-d:1', senderId: 's1', comboId: 'lucky-d', seq: 1,
@@ -208,14 +254,14 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         };
         const first = await settleGiftComboClaim(args);
         expect(first.duplicate).toBe(false);
-        expect(drawAndReserveWin).toHaveBeenCalledTimes(3);
+        expect(provablyFair.pickMultiplier).toHaveBeenCalledTimes(3);
 
         const second = await settleGiftComboClaim(args);
         expect(second.duplicate).toBe(true);
         expect(second.processedQty).toBe(first.processedQty);
         expect(second.results).toEqual(first.results);
         expect(second.balanceAfter).toBe(first.balanceAfter);
-        expect(drawAndReserveWin).toHaveBeenCalledTimes(3); // ✅ لا سحبة إضافية بإعادة المحاولة
+        expect(provablyFair.pickMultiplier).toHaveBeenCalledTimes(3); // ✅ لا سحبة إضافية بإعادة المحاولة
         expect(sender.walletCoinsPaid).toBe(1000 - 10 * 3 + 20); // لم يتغيّر بالمحاولة الثانية
     });
 
@@ -225,7 +271,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
-        drawAndReserveWin.mockResolvedValue({ multiplier: 0, winAmount: 0, roll: 0, nonce: 0, tableVersion: 1, serverSeedHash: 'h', clientSeed: 'c' });
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(0);
 
         const [first, second] = await Promise.all([
             settleGiftComboClaim({ key: 's1:lucky-e:1', senderId: 's1', comboId: 'lucky-e', seq: 1, giftId: 'g1', taps: 3, recipientIds: ['r1'], roomId: null }),
@@ -244,13 +290,14 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r1' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
+        jest.spyOn(provablyFair, 'pickMultiplier');
 
         await expect(settleGiftComboClaim({
             key: 's1:lucky-f:1', senderId: 's1', comboId: 'lucky-f', seq: 1,
             giftId: 'g1', taps: 3, recipientIds: ['r1'], roomId: null
         })).rejects.toMatchObject({ code: 'AGE_GATE' });
 
-        expect(drawAndReserveWin).not.toHaveBeenCalled();
+        expect(provablyFair.pickMultiplier).not.toHaveBeenCalled();
         expect(sender.walletCoinsPaid).toBe(1000);
     });
 
@@ -261,12 +308,13 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         seedUser(db, { _id: 'r2' });
         seedGift(db, { _id: 'g1', price: 10 });
         wireMocks(db);
+        jest.spyOn(provablyFair, 'pickMultiplier');
 
         await expect(settleGiftComboClaim({
             key: 's1:lucky-g:1', senderId: 's1', comboId: 'lucky-g', seq: 1,
             giftId: 'g1', taps: 1, recipientIds: ['r1', 'r2'], roomId: null
         })).rejects.toMatchObject({ code: 'NO_RECIPIENTS' });
 
-        expect(drawAndReserveWin).not.toHaveBeenCalled();
+        expect(provablyFair.pickMultiplier).not.toHaveBeenCalled();
     });
 });

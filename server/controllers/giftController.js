@@ -1542,27 +1542,45 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     return { sender, receiver, receiverId, tier, oddsTable, price, cleanRoomId, roomOwnerId, linked, gift };
 }
 
-// ✅ نفس طابور enqueueGiftCombo لكل مُرسِل (راجع settleGiftComboClaim) — يُستدعى من داخله فقط
-// عبر فرع الاكتشاف المبكر بـsettleGiftComboClaimInner أعلاه، لا مباشرة من socketService.js
+// 🛡️ fix/lucky-txn-batching: الإصدار السابق كان ينفّذ قراءة/كتابة DB لكل وحدة بالحلقة
+// (ensureReserveForUnit يقرأ الصندوق، applyLuckyUnit يقرأ المحفظة+يسحب nonce+يُدرِج سجلّاً+يكتب
+// قيود محفظة منفصلة) — إنتاجياً هذا عنى ~1.5 ثانية/وحدة (دفعة 47 وحدة استغرقت 69 ثانية فعلياً
+// وضربت حد عمر معاملة Atlas الـ60 ثانية، فأُجهِضت بـNoSuchTransaction). الآن: قراءة واحدة لكل
+// مُدخَل (الصندوق/البذرة/المحفظة/عدّاد الإنفاق) بداية المعاملة، كل السحوبات والفحوصات بالذاكرة
+// فقط (HMAC خالص، بلا I/O)، ثم عدد كتابات ثابت بصرف النظر عن qty (دين واحد مُجمَّع، تحديث صندوق
+// شرطي واحد، inc واحد لـnonce، insertMany واحد للسجلّات، تحديث واحد لعدّاد الإنفاق)
 async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, recipientIds, roomId }) {
     const GiftComboTx = require('../models/GiftComboTx');
-    const { applyLuckyUnit } = require('../utils/luckyGiftUnit');
-    const { ensureReserveForUnit } = require('../utils/luckyReserve');
-    const { enforceDailySpendLimit } = require('../utils/luckySpendLimit');
+    const LuckyGiftPool = require('../models/LuckyGiftPool');
+    const LuckySeed = require('../models/LuckySeed');
+    const LuckyGiftLog = require('../models/LuckyGiftLog');
+    const LuckyDailySpend = require('../models/LuckyDailySpend');
+    const provablyFair = require('../utils/provablyFair');
+    const { checkUnitReserveSufficient, handleReserveInsufficiency } = require('../utils/luckyReserve');
 
     // 🛡️ قراءات بحتة قبل أي معاملة — نفس فلسفة prepareGiftComboSend العادية بالضبط
     const prepared = await prepareLuckyComboSend({ senderId, gift, recipientIds, roomId });
 
     const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
+    const maxMultiplier = Math.max(...prepared.oddsTable.odds.map(o => o.multiplier));
+    const dailyLimit = prepared.sender.luckyGiftDailyLimit;
+    const day = LuckyDailySpend.todayKey();
+
     let claim, txError, updatedSender, processedQty, results, stopReason;
+    const timings = {};
     try {
         await runMoneyTransaction(async (session) => {
-            // 🐛 إصلاح جذري: processedQty/results/stopReason يجب أن تُصفَّر هنا بالضبط، داخل نص
-            // المعاملة — runMoneyTransaction يُعيد تنفيذ هذا الـcallback بالكامل من الصفر (بجلسة
-            // جديدة) عند أي TransientTransactionError، فمتغيّرات خارج نطاقه يجب ألا تتراكم بين المحاولات
+            // 🐛 إصلاح جذري: كل المتغيّرات أدناه يجب أن تُصفَّر هنا بالضبط، داخل نص المعاملة —
+            // runMoneyTransaction يُعيد تنفيذ هذا الـcallback بالكامل من الصفر (بجلسة جديدة) عند
+            // أي TransientTransactionError، فمتغيّرات خارج نطاقه يجب ألا تتراكم بين المحاولات
             processedQty = 0;
             results = [];
             stopReason = null;
+            const logs = [];
+            let totalFromBonus = 0, totalFromLucky = 0, totalFromPaid = 0, totalWin = 0;
+            let totalHostBeansW = 0, totalHostBeansP = 0, totalRoomBeansW = 0, totalRoomBeansP = 0;
+
+            let t = Date.now();
             try {
                 const created = await GiftComboTx.create([{ key, sender: senderId, comboId, seq, balanceAfter: 0 }], { session });
                 claim = created[0];
@@ -1573,41 +1591,151 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 throw claimError;
             }
 
-            await enforceDailySpendLimit({ userId: senderId, dailyLimit: prepared.sender.luckyGiftDailyLimit, batchCost: prepared.price * qtyRequested, session });
+            // ✅ قراءة واحدة لكل مُدخَل — لا Promise.all (بلا أكثر من عملية واحدة بنفس session بنفس اللحظة)
+            const pool = await LuckyGiftPool.getOrCreate(prepared.tier, session);
+            if (pool.paused) {
+                throw Object.assign(new Error(`هدايا الحظ لفئة "${prepared.tier}" متوقفة مؤقتاً لمراجعة إدارية — حاول لاحقاً`), { code: 'LUCKY_TIER_PAUSED' });
+            }
+            const seed = await LuckySeed.getOrCreate(senderId, session);
+            const senderWallet = await User.findById(senderId).select('walletCoinsBonus walletCoinsLucky walletCoinsPaid').session(session);
+            const spendDoc = (dailyLimit && dailyLimit > 0) ? await LuckyDailySpend.getOrCreate(senderId, day, session) : null;
+            timings.readMs = Date.now() - t;
 
-            // 🛡️ PR #200 review (بند 1 — BLOCKER): الفحص الآن لكل وحدة لحظة خصمها، لا لكامل
-            // الدفعة مقدّماً — دفعة ضخمة من مستخدم واحد توقف عند الوحدة التي لا يغطيها الاحتياطي
-            // فقط (وتُرجِع ما نجح)، ولا تُسقِط الدفعة كلها ولا توقف الفئة عن بقية المستخدمين
-            // (راجع luckyReserve.ensureReserveForUnit — الإيقاف الكامل فقط لو حتى أرخص هدية
-            // بالفئة غير مغطاة)
-            for (let i = 0; i < qtyRequested; i++) {
-                let unitOutcome;
-                try {
-                    await ensureReserveForUnit({ tier: prepared.tier, price: prepared.price, oddsTable: prepared.oddsTable, session });
-                    unitOutcome = await applyLuckyUnit({
-                        senderId, receiverId: prepared.receiverId, roomOwnerId: prepared.roomOwnerId,
-                        tier: prepared.tier, oddsTable: prepared.oddsTable, price: prepared.price, linked: prepared.linked,
-                        session, gift: prepared.gift, roomId: prepared.cleanRoomId, batchId: comboId
-                    });
-                } catch (unitError) {
-                    if (unitError.code === 'INSUFFICIENT_FUNDS' || unitError.code === 'RESERVE_TOO_LOW' || unitError.code === 'LUCKY_TIER_PAUSED') {
-                        stopReason = unitError.code;
-                        break;
-                    }
-                    throw unitError;
-                }
-                results.push({
-                    multiplier: unitOutcome.paidMultiplier, winAmount: unitOutcome.winAmount,
-                    downgraded: unitOutcome.paidMultiplier !== unitOutcome.drawnMultiplier
-                });
-                processedQty++;
+            // ✅ نفس بوابة enforceDailySpendLimit السابقة بالضبط: رفض الدفعة بأكملها مقدَّماً لو
+            // كامل الطلب (qtyRequested×السعر) يتجاوز السقف — لا تعبئة جزئية هنا (بعكس الاحتياطي/
+            // الرصيد)، فهذا حارس "قبل الحدوث" صريح بتصميمه الأصلي، لا نقطة توقّف بمنتصف الدفعة
+            if (spendDoc && (spendDoc.spentCoins || 0) + (prepared.price * qtyRequested) > dailyLimit) {
+                throw Object.assign(
+                    new Error(`تجاوزت سقف إنفاقك اليومي على هدايا الحظ (${dailyLimit.toLocaleString('en-US')} كوينز) — عدِّله من إعداداتك إن أردت`),
+                    { code: 'DAILY_SPEND_LIMIT' }
+                );
             }
 
+            // ✅ كل ما يلي بالذاكرة فقط — بلا أي استعلام قاعدة بيانات داخل الحلقة
+            t = Date.now();
+            let localPool = pool.poolBalance;
+            let bonus = senderWallet.walletCoinsBonus || 0, lucky = senderWallet.walletCoinsLucky || 0, paid = senderWallet.walletCoinsPaid || 0;
+            let nonce = seed.nonce;
+            let reserveInsufficientAtUnit = false;
+
+            for (let i = 0; i < qtyRequested; i++) {
+                if (!checkUnitReserveSufficient({ poolBalance: localPool, maxMultiplier, price: prepared.price })) {
+                    stopReason = 'RESERVE_TOO_LOW';
+                    reserveInsufficientAtUnit = true;
+                    break;
+                }
+                if (bonus + lucky + paid < prepared.price) { stopReason = 'INSUFFICIENT_FUNDS'; break; }
+
+                const fromBonus = Math.min(bonus, prepared.price);
+                const fromLucky = Math.min(lucky, prepared.price - fromBonus);
+                const fromPaid = prepared.price - fromBonus - fromLucky;
+
+                const roll = provablyFair.rollPpm(seed.serverSeed, seed.clientSeed, nonce, 'lucky');
+                const multiplier = provablyFair.pickMultiplier(prepared.oddsTable.odds, roll);
+                const win = prepared.price * multiplier;
+                if (win > localPool) {
+                    // ✅ نادر جداً (ensureReserve أعلاه يتحقق من "أسوأ احتمال" قبل كل وحدة) — لو
+                    // حدث فعلاً فهو تضارب حقيقي مع كتابة أخرى على نفس الصندوق؛ إعادة محاولة
+                    // المعاملة كاملة ببيانات طازجة (راجع moneyTransaction.isTransientTxnError)
+                    // أسلم من رفض الوحدة بصمت هنا، لذا retryable:true بدل break عادي
+                    throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً — إعادة محاولة بيانات طازجة'), { code: 'LUCKY_POOL_RACE', retryable: true });
+                }
+
+                bonus -= fromBonus; lucky -= fromLucky; paid -= fromPaid;
+                // 🐛 إصلاح: ربح الوحدة يُضاف لرصيد coins_lucky المحلي فوراً — وإلا تُحسَب وحدة
+                // لاحقة بنفس الدفعة بمحفظة لا تعكس ربح وحدة سابقة لم تُكتَب للقاعدة بعد (كان
+                // السلوك القديم يقرأ المحفظة حيّة من القاعدة لكل وحدة فيرى الربح تلقائياً؛
+                // المحاكاة بالذاكرة هنا يجب أن تُحدِّث نفس الأثر صراحة)
+                lucky += win;
+                localPool -= win;
+                nonce += 1;
+
+                totalFromBonus += fromBonus; totalFromLucky += fromLucky; totalFromPaid += fromPaid; totalWin += win;
+
+                const hostFromBonus = Math.round(fromBonus * prepared.oddsTable.hostPct);
+                const hostFromCash = Math.round((fromLucky + fromPaid) * prepared.oddsTable.hostPct);
+                if (prepared.linked) {
+                    totalHostBeansP += hostFromBonus + hostFromCash;
+                } else {
+                    totalHostBeansW += hostFromCash;
+                    totalHostBeansP += hostFromBonus;
+                }
+                if (prepared.roomOwnerId) {
+                    totalRoomBeansW += Math.round((fromLucky + fromPaid) * prepared.oddsTable.roomPct);
+                    totalRoomBeansP += Math.round(fromBonus * prepared.oddsTable.roomPct);
+                }
+
+                logs.push({
+                    sender: senderId, receiver: prepared.receiverId, gift: prepared.gift._id, tier: prepared.tier, price: prepared.price,
+                    drawnMultiplier: multiplier, paidMultiplier: multiplier, winAmount: win, room: prepared.cleanRoomId || null,
+                    tableVersion: prepared.oddsTable.version, serverSeedHash: seed.serverSeedHash, clientSeed: seed.clientSeed,
+                    nonce, roll, batchId: comboId
+                });
+                results.push({ multiplier, winAmount: win, downgraded: false });
+                processedQty++;
+            }
+            timings.drawsMs = Date.now() - t;
+            void reserveInsufficientAtUnit; // مُستخدَم فقط لتوضيح نيّة الفرع أعلاه عند القراءة
+
+            // ✅ عدد الكتابات أدناه ثابت بصرف النظر عن qty — لا كتابة واحدة داخل الحلقة أعلاه
+            if (processedQty > 0) {
+                t = Date.now();
+                await LuckySeed.updateOne({ user: senderId }, { $inc: { nonce: processedQty } }, { session });
+                timings.nonceWriteMs = Date.now() - t;
+
+                if (totalWin > 0) {
+                    t = Date.now();
+                    const poolUpdate = await LuckyGiftPool.findOneAndUpdate(
+                        { tier: prepared.tier, poolBalance: { $gte: totalWin } },
+                        { $inc: { poolBalance: -totalWin } },
+                        { session }
+                    );
+                    if (!poolUpdate) {
+                        throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً — إعادة محاولة بيانات طازجة'), { code: 'LUCKY_POOL_RACE', retryable: true });
+                    }
+                    timings.poolWriteMs = Date.now() - t;
+                }
+
+                t = Date.now();
+                await LuckyGiftLog.insertMany(logs, { session });
+                timings.logsWriteMs = Date.now() - t;
+
+                t = Date.now();
+                const entries = [];
+                if (totalFromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -totalFromBonus, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-bonus` });
+                if (totalFromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -totalFromPaid, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-paid` });
+                // ✅ خصم coins_lucky (fromLucky) وربح coins_lucky (win) على نفس المحفظة — صافٍ واحد
+                // بدل عمليتين منفصلتين، ما دام قيد دفتر الأستاذ الواحد يكفي لوصف الأثر الصافي
+                const netLucky = totalWin - totalFromLucky;
+                if (netLucky !== 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: netLucky, type: netLucky >= 0 ? 'lucky_win' : 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:lucky-net` });
+                if (totalHostBeansW > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_w', delta: totalHostBeansW, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-w` });
+                if (totalHostBeansP > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_p', delta: totalHostBeansP, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-p`, meta: prepared.linked ? { linked: true } : undefined });
+                if (totalRoomBeansW > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_w', delta: totalRoomBeansW, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-w` });
+                if (totalRoomBeansP > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_p', delta: totalRoomBeansP, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-p` });
+                if (entries.length > 0) await walletService.post(entries, session);
+                timings.walletWriteMs = Date.now() - t;
+
+                if (spendDoc) {
+                    t = Date.now();
+                    await LuckyDailySpend.findOneAndUpdate({ user: senderId, day }, { $inc: { spentCoins: processedQty * prepared.price } }, { session });
+                    timings.spendWriteMs = Date.now() - t;
+                }
+            }
+
+            t = Date.now();
             updatedSender = await User.findById(senderId).select('coins balance').session(session);
             claim.balanceAfter = updatedSender.coins;
             claim.resultPayload = { processedQty, qtyRequested, results, stopReason };
             await claim.save({ session });
-        }, { batchId: comboId, userId: senderId, units: qtyRequested });
+            timings.claimSaveMs = Date.now() - t;
+
+            // ✅ الإيقاف/التحذير الإداري عند احتياطي غير كافٍ — مرة واحدة فقط لكل دفعة (لا لكل
+            // وحدة)، بعد نجاح الوحدات الجزئية إن وُجدت، كي لا يُسقِط هذا الأثر الجانبي ما نجح فعلاً
+            if (stopReason === 'RESERVE_TOO_LOW') {
+                const outcome = await handleReserveInsufficiency({ tier: prepared.tier, oddsTable: prepared.oddsTable, poolBalance: localPool, price: prepared.price, session });
+                void outcome; // النص المُرجَع للعميل يبقى الكود الثابت RESERVE_TOO_LOW (راجع stopReason)
+            }
+        }, { batchId: comboId, userId: senderId, units: qtyRequested, timings });
     } catch (e) {
         txError = e;
     }
