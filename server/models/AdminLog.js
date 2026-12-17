@@ -69,7 +69,10 @@ const adminLogSchema = new mongoose.Schema({
       'lucky_tier_auto_paused',
       'lucky_tier_resume',
       // 🛡️ PR #200 review (بند 1): تحذير دفعة كبيرة توقّفت جزئياً دون إيقاف الفئة كلها
-      'lucky_reserve_warning'
+      'lucky_reserve_warning',
+      // 🛡️ fix/lucky-core (بند 1): عجز لا يغطيه الصندوق ولا دفتر أستاذ المنصّة معاً — الفوز
+      // يُدفَع كاملاً رغم ذلك (راجع settleLuckyComboClaimInner)، فقط يُسجَّل تنبيهاً حرجاً هنا
+      'lucky_pool_deficit'
     ]
   },
   targetUser: {
