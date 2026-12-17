@@ -8,9 +8,14 @@ const mongoose = require('mongoose');
 // لا يمر عبر walletService (ليس محفظة مستخدم) — الحقل platformBalance (لا balance) عمداً، مثل
 // poolBalance بـLuckyGiftPool، كي يُستثنى من فحص noDirectCoinsWrite.test.js (يفحص أسماء حقول
 // محفظة المستخدم تحديداً: coins/balance/walletCoins*/walletBeans*/walletUsdCents)
+// 🛡️ مراجعة المالك على PR #203 (بند 2): لا حد أدنى 0 — عجز دفعة لا يغطيه الصندوق ولا هذا
+// الدفتر معاً يُسجَّل هنا كرصيد سالب صريح (الفوز يُدفَع كاملاً دوماً رغم ذلك)، بدل إخفائه
+// كـ"عجز متبقٍّ غير ممول" لا يظهر بأي حساب — هذا ما كان يكسر التسوية الحسابية سابقاً
+// (راجع settleLuckyComboClaimInner: صندوق الجوائز لا يمكن أن يكون سالباً أبداً، لكن دفتر
+// المنصّة هو سجلّ الدَّين الحقيقي ويجب أن يعكس العجز كاملاً)
 const luckyPlatformLedgerSchema = new mongoose.Schema({
     tier: { type: String, enum: ['normal', 'medium', 'premium'], required: true, unique: true },
-    platformBalance: { type: Number, default: 0, min: 0 }
+    platformBalance: { type: Number, default: 0 }
 }, { timestamps: true });
 
 luckyPlatformLedgerSchema.statics.getOrCreate = async function (tier, session) {
@@ -31,23 +36,18 @@ luckyPlatformLedgerSchema.statics.credit = async function (tier, amount, session
     );
 };
 
-// ✅ يسحب حتى amount من رصيد المنصّة لتغطية عجز صندوق الجوائز — ذرّي (شرط $gte)، ثم إن لم
-// يكفِ كامل المبلغ يسحب كل ما تبقّى (مهما كان صغيراً) بدل الفشل الصامت. يُعيد المبلغ الذي سُحِب
-// فعلاً (قد يكون أقل من amount لو رصيد المنصّة نفسه غير كافٍ بعد — طبيعي لفئة جديدة لم تُراكِم
-// إيرادات كافية بعد؛ المتصل يُسجِّل الفارق كتنبيه إداري ولا يرفض المستخدم أبداً لأجله)
-luckyPlatformLedgerSchema.statics.pullAvailable = async function (tier, amount, session) {
-    if (!amount || amount <= 0) return 0;
-    const exact = await this.findOneAndUpdate(
-        { tier, platformBalance: { $gte: amount } },
-        { $inc: { platformBalance: -amount } },
-        { session }
+// ✅ يسحب كامل amount من رصيد المنصّة لتغطية عجز صندوق الجوائز — دوماً المبلغ الكامل (لا سحب
+// جزئي ولا فشل صامت)، حتى لو دفع الرصيد سالباً: هذا هو العجز الحقيقي غير المُغطّى، ويُسجَّل هنا
+// بوضوح بدل أن "يختفي" من كل حساب (راجع تعليق الحقل أعلاه). يُعيد الرصيد بعد السحب كي يقرر
+// المتصل هل يُطلِق تنبيه العجز الحرج (عندما يصبح الرصيد سالباً)
+luckyPlatformLedgerSchema.statics.pull = async function (tier, amount, session) {
+    if (!amount || amount <= 0) return { pulled: 0, resultingBalance: null };
+    const doc = await this.findOneAndUpdate(
+        { tier },
+        { $inc: { platformBalance: -amount }, $setOnInsert: { tier } },
+        { upsert: true, new: true, setDefaultsOnInsert: true, session }
     );
-    if (exact) return amount;
-    const doc = await this.findOne({ tier }).session(session || null);
-    const available = doc ? doc.platformBalance : 0;
-    if (available <= 0) return 0;
-    await this.findOneAndUpdate({ tier }, { $inc: { platformBalance: -available } }, { session });
-    return available;
+    return { pulled: amount, resultingBalance: doc.platformBalance };
 };
 
 module.exports = mongoose.model('LuckyPlatformLedger', luckyPlatformLedgerSchema);

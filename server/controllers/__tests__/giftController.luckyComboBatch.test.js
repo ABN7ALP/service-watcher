@@ -336,7 +336,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         expect(db.platformLedgers.get('medium').platformBalance).toBeLessThan(10_000); // ✅ سُحِب منه فعلياً لتغطية العجز
     });
 
-    test('حتى دفتر أستاذ المنصّة غير كافٍ (فئة جديدة بلا إيراد متراكم): الفوز يُدفَع كاملاً والعجز المتبقّي يُسجَّل تنبيهاً إدارياً حرجاً، لا رفض للمستخدم', async () => {
+    test('حتى دفتر أستاذ المنصّة غير كافٍ (فئة جديدة بلا إيراد متراكم): الفوز يُدفَع كاملاً، الصندوق يُستقَر عند صفر، والعجز الكامل يُسجَّل رصيداً سالباً صريحاً بدفتر المنصّة + تنبيه إداري حرج — لا رفض للمستخدم ولا "عجز مخفي"', async () => {
         const db = makeDb();
         const sender = seedUser(db, { walletCoinsPaid: 1_000_000 });
         const recipient = seedUser(db, {});
@@ -351,11 +351,55 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
             giftId: gift._id, taps: 1, recipientIds: [recipient._id], roomId: null
         });
 
+        // hostPct=0.10 roomPct=0.02 poolPct=0.83 → poolShare=83, platformShare=100-10-83=7 (لا غرفة)
+        // win=100×100=10,000 → netPoolDelta=83-10,000=-9,917 → الصندوق (0) لا يغطيها إطلاقاً،
+        // فيُسحَب العجز كاملاً (9,917) من دفتر المنصّة فيُصبح سالباً (0-9,917)، ثم تُقيَّد حصّة
+        // المنصّة الطبيعية (7) فوقه كالمعتاد → -9,917+7 = -9,910 بالضبط
         expect(outcome.processedQty).toBe(1);
         expect(outcome.stopReason).toBe(null); // ✅ المستخدم لا يُرفَض أبداً مهما كانت حالة الصندوق/المنصّة
         expect(outcome.results[0].winAmount).toBe(10_000);
-        expect(db.pools.get('medium').poolBalance).toBe(0); // ✅ يُستقَر عند صفر بالضبط، لا سالب
+        expect(db.pools.get('medium').poolBalance).toBe(0); // ✅ الصندوق نفسه يُستقَر عند صفر بالضبط، لا سالب أبداً
+        expect(db.platformLedgers.get('medium').platformBalance).toBe(-9_910); // ✅ دفتر المنصّة يسجّل العجز الكامل سالباً — لا شيء "يختفي"
         expect(AdminLog.logAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'lucky_pool_deficit', severity: 'critical' }));
+    });
+
+    // 🛡️ مراجعة المالك على PR #203 (بند 1 — حجر الزاوية بالتسوية): مهما حدث للصندوق/المنصّة
+    // (تمويل عادي، سحب جزئي، عجز لا يغطيه أي منهما)، يجب أن تُطابق المعادلة التالية دوماً
+    // بالضبط للكوينز: المُرسَل = حصّة المضيف + حصّة الغرفة + Δالصندوق + Δالمنصّة + الأرباح
+    // المدفوعة. هذا الاختبار يُشغِّل 3 دفعات مختلفة الحالة على التوالي (نفس الفئة) ويتحقّق من
+    // المعادلة بعد كل واحدة — لا مجرّد قيمة نهائية قد تُخفي انحرافاً تراكمياً بالمنتصف
+    test('تسوية حسابية دقيقة للكوينز عبر 3 دفعات متتالية مختلفة الحالة (تمويل عادي / عجز جزئي / عجز كامل)', async () => {
+        const db = makeDb();
+        const sender = seedUser(db, { walletCoinsPaid: 1_000_000 });
+        const recipient = seedUser(db, {});
+        const gift = seedGift(db, { price: 100 });
+        wireMocks(db);
+        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 20 });
+        db.platformLedgers.set('medium', { tier: 'medium', platformBalance: 5 });
+
+        let poolBefore = db.pools.get('medium').poolBalance;
+        let platformBefore = db.platformLedgers.get('medium').platformBalance;
+
+        async function runBatchAndReconcile(mult, seq) {
+            jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(mult);
+            const outcome = await settleGiftComboClaim({
+                key: `${sender._id}:lucky-recon:${seq}`, senderId: sender._id, comboId: 'lucky-recon', seq,
+                giftId: gift._id, taps: 1, recipientIds: [recipient._id], roomId: null
+            });
+            const hostShare = Math.round(100 * 0.10);
+            const win = outcome.results[0].winAmount;
+            const poolAfter = db.pools.get('medium').poolBalance;
+            const platformAfter = db.platformLedgers.get('medium').platformBalance;
+            const dPool = poolAfter - poolBefore;
+            const dPlatform = platformAfter - platformBefore;
+            // ✅ المعادلة: السعر المُرسَل = حصّة المضيف + Δالصندوق + Δالمنصّة + الربح المدفوع (لا مالك غرفة هنا)
+            expect(100).toBe(hostShare + dPool + dPlatform + win);
+            poolBefore = poolAfter; platformBefore = platformAfter;
+        }
+
+        await runBatchAndReconcile(0, 1); // ربح صفر — تمويل عادي للصندوق
+        await runBatchAndReconcile(2, 2); // ربح صغير (200) — عجز جزئي يغطيه الصندوق وحده أو جزئياً من المنصّة
+        await runBatchAndReconcile(100, 3); // ربح ضخم (10,000) — عجز كامل يتجاوز الصندوق والمنصّة معاً
     });
 
     test('seq مكرّر (نفس comboId+seq): لا سحب ثانٍ — نفس processedQty/results/balanceAfter المخزَّنة تُعاد', async () => {

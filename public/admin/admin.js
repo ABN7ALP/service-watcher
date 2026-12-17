@@ -1282,7 +1282,6 @@ class AdminDashboard {
             const data = await this.api('GET', '/lucky-gift/overview');
             const tiers = ['normal', 'medium', 'premium'];
             c.innerHTML = `
-                <div class="alert alert-info" style="margin-bottom:16px;">مجموع الاحتمالات بكل فئة بوحدة ppm (جزء من مليون) يجب أن يساوي 1,000,000 تماماً. كل حفظ ينشئ نسخة جديدة غير قابلة للتعديل ويتطلب سبباً. RTP يُحسَب من الخادم ويظهر هنا وبصفحة قواعد المستخدم.</div>
                 ${tiers.map(t => this.renderLuckyGiftTierCard(
                     t, data.activeTables.find(a => a && a.tier === t), data.pools.find(p => p.tier === t),
                     data.monitoring.find(m => m.tier === t), data.today?.find(x => x.tier === t),
@@ -1329,13 +1328,13 @@ class AdminDashboard {
     // 🛡️ fix/lucky-core (بند 6 — لوحة إدارة مبسّطة): ضوء حالة + رصيد الصندوق + إحصائية اليوم
     // (المُرسَل/المدفوع للاعبين/حصّة المضيف/إيراد المنصّة/RTP الفعلي) أعلى البطاقة دوماً ظاهرة؛
     // كل ما عدا ذلك (جداول ppm، النِّسَب، الحفظ كنسخة، التاريخ) أصبح تحت "متقدّم" قابل للطيّ
-    STATUS_LIGHT_LABELS = { green: '🟢 سليم', yellow: '🟡 دون المُوصى به', red: '🔴 دون الحد الأدنى' };
+    STATUS_LIGHT_LABELS = { green: '🟢 سليم', yellow: '🟡 دون المُوصى به', red: '🔴 دون الحد الأدنى', gray: '⚪ لا هدايا في هذه الفئة' };
 
     renderLuckyGiftTierCard(tierKey, table, pool, monitoring, todayStats, platformLedger) {
         const odds = table?.odds || [];
         const dayStats = monitoring?.windows?.day;
         const monitoringAlertAny = monitoring && Object.values(monitoring.windows).some(w => w.alert);
-        const light = pool?.statusLight || 'green';
+        const light = pool?.hasGifts === false ? 'gray' : (pool?.statusLight || 'green');
         const rtpPct = todayStats && todayStats.actualRtp !== null ? (todayStats.actualRtp * 100).toFixed(1) + '%' : '—';
         return `
         <div class="card p-3" data-lucky-tier="${tierKey}" style="margin-bottom:16px;">
@@ -1350,12 +1349,13 @@ class AdminDashboard {
                 <div class="form-group"><label>اليوم: RTP الفعلي</label><div>${rtpPct}</div></div>
             </div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-                <span style="font-size:13px;color:#9ca3af;">رصيد دفتر أستاذ المنصّة (يُستخدَم تلقائياً لتغطية أي عجز بالصندوق): <strong>${(platformLedger?.platformBalance || 0).toLocaleString('en-US')}</strong> كوينز</span>
+                <span style="font-size:13px;color:${(platformLedger?.platformBalance || 0) < 0 ? '#f87171' : '#9ca3af'};">${(platformLedger?.platformBalance || 0) < 0 ? '⚠️ ' : ''}رصيد المنصة (يُستخدَم تلقائياً لتغطية أي عجز بالصندوق، وقد يصبح سالباً إذا تجاوز العجز الرصيد): <strong>${(platformLedger?.platformBalance || 0).toLocaleString('en-US')}</strong> كوينز</span>
                 <input type="number" class="form-control" style="width:140px;" placeholder="المبلغ" data-topup-amount="${tierKey}" min="1">
                 <button type="button" class="btn btn-primary btn-sm" data-topup-tier="${tierKey}"><i class="fas fa-plus"></i> إضافة رصيد للصندوق يدوياً</button>
             </div>
             <details>
                 <summary style="cursor:pointer;color:#9ca3af;margin-bottom:10px;">متقدّم (جداول الاحتمالات، النِّسَب، المراقبة)</summary>
+                <div class="alert alert-info" style="margin-bottom:16px;">مجموع الاحتمالات بكل فئة بوحدة ppm (جزء من مليون) يجب أن يساوي 1,000,000 تماماً. كل حفظ ينشئ نسخة جديدة غير قابلة للتعديل ويتطلب سبباً. RTP يُحسَب من الخادم ويظهر هنا وبصفحة قواعد المستخدم.</div>
                 <h4 style="margin-top:10px;">${table ? `نسخة الجدول النشِطة v${table.version}` : ''} ${!table ? '<span class="text-danger">لا جدول نشِط</span>' : ''}</h4>
                 ${monitoringAlertAny ? `<div class="alert alert-warning" style="margin:8px 0;">⚠️ انحراف إحصائي ملحوظ (|z|>3) بإحدى النوافذ — راجع المراقبة أدناه</div>` : ''}
                 <div class="table-responsive"><table class="table">

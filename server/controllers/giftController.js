@@ -1543,6 +1543,11 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     const price = gift.discountedPrice || gift.price;
     const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
     const room = cleanRoomId ? await VoiceRoom.findById(cleanRoomId).select('host') : null;
+    // 🛡️ مراجعة المالك على PR #203 (بند 1): roomOwnerId = null صراحة عندما لا توجد غرفة، أو
+    // عندما مالك الغرفة هو المُرسِل أو المستلم نفسه (لا طرف ثالث يستحقّ roomPct) — في الحالتين
+    // لا يُدفَع roomPct لأي أحد، فتذهب نسبته كاملة لحصّة المنصّة (platformShareUnit) بدل أن
+    // "تضيع" بلا أي قيد كما كانت قبل هذا الإصلاح (راجع settleLuckyComboClaimInner، سطر
+    // roomShareNominalUnit/platformShareUnit)
     const roomOwnerId = (room && room.host && room.host.toString() !== receiverId && room.host.toString() !== senderId.toString())
         ? room.host.toString() : null;
     const linked = await linkageService.areLinked(senderId, receiverId);
@@ -1731,13 +1736,17 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             if (processedQty > 0) {
                 const netPoolDelta = totalPoolShare - totalWin;
                 if (netPoolDelta !== 0) {
-                    // 🛡️ fix/lucky-core (بند 1): تحديث شرطي واحد أولاً — ينجح دوماً لو الصندوق
-                    // يغطي صافي الدفعة (شامل حالة الربح الموجب حيث netPoolDelta قد يكون موجباً
-                    // أصلاً). لو فشل (صافي سالب أكبر من الرصيد الحالي)، نسحب الفرق من دفتر أستاذ
-                    // المنصّة (داخل نفس المعاملة الذرّية) بدل رفض المستخدم أو إجهاض الدفعة — الفوز
-                    // يُدفَع كاملاً دوماً. لو حتى رصيد المنصّة غير كافٍ بعد (فئة جديدة لم تُراكِم
-                    // إيرادات كافية)، يُسجَّل العجز المتبقّي كتنبيه إداري حرج والصندوق يُستقَر عند صفر
-                    // بالضبط (لا يُسمح له بالسالب) — العجز دَين على المنصّة يُسوَّى بشحن يدوي لاحقاً
+                    // 🛡️ fix/lucky-core (بند 1) + مراجعة المالك على PR #203 (بند 1/2): تحديث شرطي
+                    // واحد أولاً — ينجح دوماً لو الصندوق يغطي صافي الدفعة (شامل حالة الربح الموجب
+                    // حيث netPoolDelta قد يكون موجباً أصلاً). لو فشل (صافي سالب أكبر من الرصيد
+                    // الحالي)، نسحب الفرق بالكامل من دفتر أستاذ المنصّة (نفس المعاملة الذرّية) —
+                    // الفوز يُدفَع كاملاً دوماً، والصندوق نفسه يُستقَر عند صفر بالضبط (لا يُسمح له
+                    // بالسالب، فهو احتياطي لا سجلّ دَين). دفتر أستاذ المنصّة بخلاف ذلك **يُسمَح له
+                    // بالسالب صراحة** (لا حد أدنى 0 — راجع تعليق LuckyPlatformLedger) ليُسجِّل أي
+                    // عجز متبقٍّ كاملاً، لا أن "يختفي" من الحساب: هذا هو الإصلاح الذي يجعل التسوية
+                    // (مُرسَل = حصّة مضيف + حصّة غرفة + Δصندوق + Δمنصّة + أرباح) مطابقة للكوينز
+                    // بالضبط دوماً، بعكس "العجز المتبقّي" القديم الذي كان يرفع الرصيد المُجمَّع
+                    // (صندوق+منصّة) زيفاً بمقدار كل عجز لم يُغطَّ بالكامل
                     t = Date.now();
                     let poolUpdate = await LuckyGiftPool.findOneAndUpdate(
                         { tier: prepared.tier, poolBalance: { $gte: Math.max(0, -netPoolDelta) } },
@@ -1747,13 +1756,12 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                     if (!poolUpdate) {
                         const freshPool = await LuckyGiftPool.getOrCreate(prepared.tier, session);
                         const shortfall = Math.max(0, -netPoolDelta - freshPool.poolBalance);
-                        const borrowed = await LuckyPlatformLedger.pullAvailable(prepared.tier, shortfall, session);
-                        const stillShort = shortfall - borrowed;
-                        if (stillShort > 0) {
+                        const { resultingBalance: platformAfterPull } = await LuckyPlatformLedger.pull(prepared.tier, shortfall, session);
+                        if (platformAfterPull !== null && platformAfterPull < 0) {
                             try {
                                 await AdminLog.logAction({
                                     admin: null, action: 'lucky_pool_deficit',
-                                    details: { tier: prepared.tier, amount: stillShort, batchId: comboId },
+                                    details: { tier: prepared.tier, amount: shortfall, platformBalance: platformAfterPull, batchId: comboId },
                                     severity: 'critical'
                                 });
                             } catch (alertError) {
@@ -1762,7 +1770,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                         }
                         poolUpdate = await LuckyGiftPool.findOneAndUpdate(
                             { tier: prepared.tier },
-                            { $inc: { poolBalance: netPoolDelta + borrowed + stillShort } },
+                            { $inc: { poolBalance: netPoolDelta + shortfall } },
                             { session }
                         );
                     }

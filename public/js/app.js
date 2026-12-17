@@ -18072,10 +18072,15 @@ function giftImg(url, size) {
 // صغيرة واحدة لكل جلسة كومبو — زر الكومبو العائم، لا حاجة لسِعة ثابتة خاصة بها). data-gift-*
 // تحمل الأصل الكامل/الأيقونة الاحتياطية لـwireGiftImgFallbacks أدناه (الاحتياط الفعلي بخطوتين)
 function giftEmojiOrImgHTML(gift, px, fetchSize) {
-    if (gift && gift.imageUrl) {
-        const src = giftImg(gift.imageUrl, fetchSize || px);
+    // 🛡️ fix/lucky-core (مراجعة المالك — بند 3): emitGiftSent يبثّ الحقل باسم gift.image (لا
+    // gift.imageUrl) — الشريط الجانبي للمُرسِل يُبنى من كائن Gift المحلي (imageUrl)، لكن شريط
+    // بقية المشاهدين (gfxFeedShowOrBump) يُبنى من حمولة البثّ هذي بالضبط، فكان يفشل الشرط دوماً
+    // ويظهر 🎁 الثابت حتى لو الصورة الحقيقية موجودة فعلياً وقابلة للتحميل
+    const imageUrl = (gift && (gift.imageUrl || gift.image)) || null;
+    if (imageUrl) {
+        const src = giftImg(imageUrl, fetchSize || px);
         const icon = escapeHtml(gift.icon || '🎁');
-        return `<img src="${src}" data-gift-original-src="${gift.imageUrl}" data-gift-fallback-icon="${icon}" alt="" loading="lazy" decoding="async" style="width:${px}px;height:${px}px;object-fit:contain;display:block">`;
+        return `<img src="${src}" data-gift-original-src="${imageUrl}" data-gift-fallback-icon="${icon}" alt="" loading="lazy" decoding="async" style="width:${px}px;height:${px}px;object-fit:contain;display:block">`;
     }
     return `<span>${escapeHtml((gift && gift.icon) || '🎁')}</span>`;
 }
