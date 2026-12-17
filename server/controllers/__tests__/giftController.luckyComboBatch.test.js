@@ -186,11 +186,14 @@ function wireMocks(db) {
         if (db.comboTx.has(doc.key)) {
             const err = new Error('E11000 duplicate key error'); err.code = 11000; throw err;
         }
+        // 🛡️ perf/lucky-e2e: المسار الحظ لم يعد يُنشئ مبكراً ثم يحفظ لاحقاً — create() واحد
+        // ببياناته النهائية مباشرة (balanceAfter/resultPayload قد تصل جاهزة هنا الآن)؛ المسار
+        // العادي (غير الحظ) لا يزال create(0/null) ثم save() لاحقاً — كلا النمطين يعملان هنا
         const stored = {
-            ...doc, balanceAfter: 0, resultPayload: null,
+            ...doc,
             save: async function () { db.comboTx.set(doc.key, { balanceAfter: this.balanceAfter, resultPayload: this.resultPayload }); }
         };
-        db.comboTx.set(doc.key, { balanceAfter: 0, resultPayload: null }); // ✅ حجز فوري يمنع أي إدراج موازٍ لاحق بنفس المفتاح
+        db.comboTx.set(doc.key, { balanceAfter: doc.balanceAfter, resultPayload: doc.resultPayload || null }); // ✅ حجز فوري يمنع أي إدراج موازٍ لاحق بنفس المفتاح
         return [stored];
     });
     jest.spyOn(GiftComboTx, 'findOne').mockImplementation((filter) => chainable(db.comboTx.get(filter.key) || null));
@@ -402,7 +405,7 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         await runBatchAndReconcile(100, 3); // ربح ضخم (10,000) — عجز كامل يتجاوز الصندوق والمنصّة معاً
     });
 
-    test('seq مكرّر (نفس comboId+seq): لا سحب ثانٍ — نفس processedQty/results/balanceAfter المخزَّنة تُعاد', async () => {
+    test('seq مكرّر (نفس comboId+seq): يُرفَض بالفهرس الفريد بعد الحلقة — نفس processedQty/results/balanceAfter المخزَّنة تُعاد', async () => {
         const db = makeDb();
         const sender = seedUser(db, { walletCoinsPaid: 1000 });
         const recipient = seedUser(db, {});
@@ -423,7 +426,13 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         expect(second.processedQty).toBe(first.processedQty);
         expect(second.results).toEqual(first.results);
         expect(second.balanceAfter).toBe(first.balanceAfter);
-        expect(provablyFair.pickMultiplier).toHaveBeenCalledTimes(3); // ✅ لا سحبة إضافية بإعادة المحاولة
+        // 🛡️ perf/lucky-e2e: GiftComboTx.create() الوحيد انتقل لنهاية المعاملة (بدل حجز مبكر +
+        // حفظ لاحق — round trip أقل للمسار الشائع غير المكرَّر) — فحص تضارب المفتاح يحدث الآن
+        // بعد الحلقة لا قبلها، فمحاولة مكرّرة تُعيد السحب فعلياً (6 = 3 الأصلية + 3 مُهدَرة لكن
+        // بلا أثر) قبل أن تصطدم بالفهرس الفريد وتُجهَض المعاملة بالكامل — النتيجة المُعادة للعميل
+        // تبقى صحيحة تماماً (نفس processedQty/results/balanceAfter الملتزمة أولاً، كما أعلاه)،
+        // ولا كتابة إضافية تلتزم فعلياً (التحقق الحقيقي من "لا تكرار خصم" في اختبار آخر بالملف)
+        expect(provablyFair.pickMultiplier).toHaveBeenCalledTimes(6);
         expect(sender.walletCoinsPaid).toBe(1000 - 10 * 3 + 20); // لم يتغيّر بالمحاولة الثانية
     });
 
