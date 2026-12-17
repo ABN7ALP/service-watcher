@@ -14,6 +14,11 @@ const luckyGiftLogSchema = new mongoose.Schema({
     drawnMultiplier: { type: Number, required: true },
     paidMultiplier: { type: Number, required: true },
     winAmount: { type: Number, required: true },
+    // 🛡️ fix/lucky-core (بند 6 — لوحة إدارة مبسّطة): حصّة المضيف/المنصّة الفعليتان لهذي الوحدة
+    // بالضبط (لا نسبة الجدول وحدها) — تتيح تجميع "اليوم: المُرسَل/المدفوع للاعبين/حصّة
+    // المضيف/إيراد المنصّة/RTP الفعلي" بنفس أسلوب luckyMonitoring.computeWindowStats الحالي
+    hostShare: { type: Number, default: 0 },
+    platformShare: { type: Number, default: 0 },
     room: { type: mongoose.Schema.Types.ObjectId, ref: 'VoiceRoom', default: null },
     // ✅ provably-fair — راجع provablyFair.js/LuckySeed.js
     tableVersion: { type: Number, required: true },

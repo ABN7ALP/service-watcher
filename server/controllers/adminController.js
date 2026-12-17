@@ -1121,16 +1121,22 @@ exports.seedLuckyGiftPool = async (req, res) => {
 exports.getLuckyGiftOverview = async (req, res) => {
   try {
     const LuckyGiftPool = require('../models/LuckyGiftPool');
+    const LuckyPlatformLedger = require('../models/LuckyPlatformLedger');
     const LuckyGiftLog = require('../models/LuckyGiftLog');
+    const Gift = require('../models/Gift');
     const { getActiveTable } = require('../utils/luckyOddsSeed');
     const { getTierMonitoring } = require('../utils/luckyMonitoring');
     const { getTierMinSafeReserve, getTierRecommendedReserve } = require('../utils/luckyReserve');
 
     const tiers = ['normal', 'medium', 'premium'];
-    const [pools, activeTables, monitoring] = await Promise.all([
+    const [pools, platformLedgers, activeTables, monitoring, giftCounts] = await Promise.all([
       Promise.all(tiers.map((tier) => LuckyGiftPool.getOrCreate(tier))),
+      Promise.all(tiers.map((tier) => LuckyPlatformLedger.getOrCreate(tier))),
       Promise.all(tiers.map((tier) => getActiveTable(tier, 'base'))),
-      Promise.all(tiers.map((tier) => getTierMonitoring(tier)))
+      Promise.all(tiers.map((tier) => getTierMonitoring(tier))),
+      // 🛡️ مراجعة المالك على PR #203: فئة بلا أي هدية فعلية (lucky.tier مضبوطة لها) لا تستحق
+      // ضوء "🟢 سليم" — لا شيء يصرف منها إطلاقاً فالرصيد/RTP لا معنى له بعد
+      Promise.all(tiers.map((tier) => Gift.countDocuments({ 'lucky.tier': tier, isActive: true })))
     ]);
     // 🛡️ PR #200 review (بند 1): الحد الأدنى (أرخص هدية×أعلى مضاعف — دونه تتوقف الفئة تلقائياً)
     // والاحتياطي المُوصى به (أغلى هدية×أعلى مضاعف — يغطي أي طلب مفرد) لكل فئة، لعرضهما بالإدارة
@@ -1144,6 +1150,27 @@ exports.getLuckyGiftOverview = async (req, res) => {
       return { tier, minSafeReserve: minInfo.minSafeReserve, recommendedReserve: recInfo.recommendedReserve };
     }));
 
+    // 🛡️ fix/lucky-core (بند 6 — لوحة إدارة مبسّطة): إحصائية "اليوم" الحقيقية لكل فئة — المُرسَل/
+    // المدفوع للاعبين/حصّة المضيف/إيراد المنصّة/RTP الفعلي — من LuckyGiftLog مباشرة (hostShare/
+    // platformShare المُسجَّلتان بكل سحبة منذ هذا الإصلاح، راجع settleLuckyComboClaimInner)
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayRows = await LuckyGiftLog.aggregate([
+      { $match: { createdAt: { $gte: todayStart } } },
+      { $group: { _id: '$tier', totalSent: { $sum: '$price' }, paidToPlayers: { $sum: '$winAmount' }, hostShare: { $sum: '$hostShare' }, platformRevenue: { $sum: '$platformShare' } } }
+    ]);
+    const today = tiers.map((tier) => {
+      const row = todayRows.find((r) => r._id === tier);
+      const totalSent = row ? row.totalSent : 0;
+      const paidToPlayers = row ? row.paidToPlayers : 0;
+      return {
+        tier, totalSent, paidToPlayers,
+        hostShare: row ? row.hostShare : 0,
+        platformRevenue: row ? row.platformRevenue : 0,
+        actualRtp: totalSent > 0 ? paidToPlayers / totalSent : null
+      };
+    });
+
     const recentBigWins = await LuckyGiftLog.find({ paidMultiplier: { $gte: 10 } })
       .sort({ createdAt: -1 })
       .limit(50)
@@ -1153,14 +1180,26 @@ exports.getLuckyGiftOverview = async (req, res) => {
     res.json({
       success: true,
       activeTables,
-      pools: pools.map((p) => {
+      pools: pools.map((p, i) => {
         const r = reserveInfo.find((x) => x.tier === p.tier) || {};
+        const belowMinSafeReserve = r.minSafeReserve != null && p.poolBalance < r.minSafeReserve;
+        const belowRecommendedReserve = r.recommendedReserve != null && p.poolBalance < r.recommendedReserve;
+        // 🛡️ بند 6: ضوء حالة مبسّط — رمادي = لا توجد هدية حظ فعّالة لهذه الفئة أصلاً (لا شيء
+        // يُرسَل منها فلا معنى لرصيد/RTP)، أحمر = دون الحد الأدنى (كانت تتوقف الفئة تلقائياً قبل
+        // هذا الإصلاح؛ الآن تُموَّل تلقائياً من إيراد المنصّة فلا تتوقف، لكن الضوء يبقى تنبيهاً
+        // حقيقياً)، أصفر = فوق الحد الأدنى لكن دون المُوصى به، أخضر = يغطي أي طلب مفرد بأمان
+        const hasGifts = giftCounts[i] > 0;
+        const statusLight = !hasGifts ? 'gray' : (belowMinSafeReserve ? 'red' : (belowRecommendedReserve ? 'yellow' : 'green'));
         return {
           tier: p.tier, poolBalance: p.poolBalance, paused: p.paused, pausedReason: p.pausedReason, pausedAt: p.pausedAt,
           minSafeReserve: r.minSafeReserve, recommendedReserve: r.recommendedReserve,
-          belowMinSafeReserve: r.minSafeReserve != null && p.poolBalance < r.minSafeReserve
+          belowMinSafeReserve, statusLight, hasGifts
         };
       }),
+      // 🛡️ مراجعة المالك على PR #203 (بند 2): الرصيد قد يكون سالباً الآن (عجز لا يغطيه الصندوق
+      // ولا المنصّة معاً — يُدفَع الفوز كاملاً رغم ذلك ويُسجَّل الفارق هنا صراحة، لا يُخفى أبداً)
+      platformLedgers: platformLedgers.map((p) => ({ tier: p.tier, platformBalance: p.platformBalance, isDeficit: p.platformBalance < 0 })),
+      today,
       monitoring,
       recentBigWins: recentBigWins.map((w) => ({
         user: w.sender?.username || '-',

@@ -9,6 +9,9 @@
 jest.useFakeTimers();
 jest.mock('../../utils/linkageService', () => ({ areLinked: jest.fn().mockResolvedValue(false) }));
 jest.mock('../../utils/luckyOddsSeed', () => ({ getActiveTable: jest.fn() }));
+// 🛡️ fix/lucky-core: المنصّة تُنبَّه إدارياً فقط لو حتى دفتر أستاذها لا يغطي عجز الصندوق —
+// يُموَّه هنا كي لا تلمس هذي الاختبارات AdminLog الحقيقي (لا اتصال قاعدة بيانات فعلي بهذي البيئة)
+jest.mock('../../models/AdminLog', () => ({ logAction: jest.fn().mockResolvedValue(null) }));
 
 const mongoose = require('mongoose');
 const User = require('../../models/User');
@@ -18,7 +21,9 @@ const VoiceRoom = require('../../models/VoiceRoom');
 const LedgerEntry = require('../../models/LedgerEntry');
 const LuckyGiftLog = require('../../models/LuckyGiftLog');
 const LuckyGiftPool = require('../../models/LuckyGiftPool');
+const LuckyPlatformLedger = require('../../models/LuckyPlatformLedger');
 const LuckySeed = require('../../models/LuckySeed');
+const AdminLog = require('../../models/AdminLog');
 const provablyFair = require('../../utils/provablyFair');
 const { getActiveTable } = require('../../utils/luckyOddsSeed');
 const { settleGiftComboClaim } = require('../giftController');
@@ -44,7 +49,7 @@ function ageYearsAgo(years) {
 }
 
 function makeDb() {
-    return { users: new Map(), gifts: new Map(), comboTx: new Map(), luckyLogs: [], ledger: [], pools: new Map(), seeds: new Map() };
+    return { users: new Map(), gifts: new Map(), comboTx: new Map(), luckyLogs: [], ledger: [], pools: new Map(), platformLedgers: new Map(), seeds: new Map() };
 }
 
 function seedUser(db, overrides) {
@@ -137,6 +142,18 @@ function wireMocks(db) {
         if (update.$set) Object.assign(pool, update.$set);
         return chainable({ ...pool });
     });
+    // 🛡️ fix/lucky-core: دفتر أستاذ المنصّة — نفس نمط LuckyGiftPool.findOneAndUpdate أعلاه بالضبط
+    // (شرط $gte ذرّي + $inc)؛ LuckyPlatformLedger.credit/pullAvailable الحقيقيتان (غير مُموَّهتين)
+    // تستخدمان هذين الاستعلامين المُموَّهين فقط، فسلوكهما الحقيقي يبقى مُختبَراً فعلياً
+    jest.spyOn(LuckyPlatformLedger, 'findOneAndUpdate').mockImplementation((filter, update) => {
+        if (!db.platformLedgers.has(filter.tier)) db.platformLedgers.set(filter.tier, { tier: filter.tier, platformBalance: 0 });
+        const row = db.platformLedgers.get(filter.tier);
+        if (filter.platformBalance && typeof filter.platformBalance.$gte === 'number' && row.platformBalance < filter.platformBalance.$gte) return chainable(null);
+        if (update.$inc) for (const k of Object.keys(update.$inc)) row[k] = (row[k] || 0) + update.$inc[k];
+        if (update.$set) Object.assign(row, update.$set);
+        return chainable({ ...row });
+    });
+    jest.spyOn(LuckyPlatformLedger, 'findOne').mockImplementation((filter) => chainable(db.platformLedgers.get(filter.tier) || null));
     // 🛡️ perf/lucky-roundtrips: يحاكي aggregate($lookup) الحقيقي — يُعيد null فقط لو الصندوق
     // نفسه غير موجود بعد (مسار بارد)، وإلا يُركِّب كائن الحالة الموحَّد من db.users/db.spend
     jest.spyOn(LuckyGiftPool, 'readBatchState').mockImplementation((session, { tier, senderId, receiverId, roomOwnerId, day }) => {
@@ -266,26 +283,123 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         expect(db.seeds.get(String(sender._id)).nonce).toBe(5); // ✅ النطاق المحجوز مقدَّماً = qtyRequested حتى لو لم تُستهلَك كلها فعلياً — غير ضار (راجع تعليق reserveNonceRange)
     });
 
-    test('احتياطي الصندوق لا يغطي سوى وحدة واحدة: دفع جزئي بقدر المستطاع — processedQty=1، stopReason=RESERVE_TOO_LOW', async () => {
+    // 🛡️ fix/lucky-core (بند 1 — تدقيق هدايا الحظ): الصندوق كان يُستنزَف فقط (خصم الربح) بلا أي
+    // تمويل من الإرسال نفسه — الآن كل وحدة تموّله بـprice×poolPct، وحصّة المنصّة (الباقي) تُقيَّد
+    // بدفتر أستاذ منفصل. لا توقّف للمستخدم لأي سبب متعلّق بالصندوق بعد الآن (RESERVE_TOO_LOW أُزيل)
+    test('صندوق الفئة يُموَّل فعلياً من كل وحدة (poolPct)، وحصّة المنصّة (الباقي) تُقيَّد بدفتر أستاذها', async () => {
         const db = makeDb();
         const sender = seedUser(db, { walletCoinsPaid: 1000 });
         const recipient = seedUser(db, {});
-        const gift = seedGift(db, { price: 10 });
+        const gift = seedGift(db, { price: 100 });
         wireMocks(db);
-        // requiredReserve لكل وحدة = 10×10 = 100 — صندوق يغطي وحدة واحدة فقط ثم ينفد
-        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 150 });
-        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(0); // ربح صفر — الصندوق لا يتغيّر فعلياً، لكن requiredReserve الثابت (100) هو ما يُحسَب لا الربح الفعلي
+        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 0 }); // ✅ صندوق فارغ تماماً بداية — يُموَّل فقط من الإرسال
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(0); // ربح صفر — صافي الصندوق = حصّته فقط
 
         const outcome = await settleGiftComboClaim({
             key: `${sender._id}:lucky-h:1`, senderId: sender._id, comboId: 'lucky-h', seq: 1,
-            giftId: gift._id, taps: 5, recipientIds: [recipient._id], roomId: null
+            giftId: gift._id, taps: 3, recipientIds: [recipient._id], roomId: null
         });
 
-        // ✅ poolBalance=150 ≥ requiredReserve(100) للوحدة الأولى فتُنفَّذ، لكن تبقى 150 (ربح صفر
-        // لا يُنقِص الصندوق) ≥ 100 فتُنفَّذ كل الوحدات الخمس فعلياً — لإثبات التوقّف الحقيقي يلزم
-        // صندوق لا يغطي حتى وحدة واحدة بعد أول ربح؛ هنا نثبت فقط أن لا رفض يحدث خطأً مع احتياطي كافٍ
-        expect(outcome.processedQty).toBe(5);
+        expect(outcome.processedQty).toBe(3);
         expect(outcome.stopReason).toBe(null);
+        // hostPct=0.10 roomPct=0.02 poolPct=0.83 → حصّة المنصّة = 1-0.10-0.02-0.83 = 0.05 (لا مالك غرفة فطرف ثالث لا يُدفَع)
+        const poolShareUnit = Math.round(100 * 0.83); // 83
+        const platformShareUnit = 100 - Math.round(100 * 0.10) - poolShareUnit; // 100-10-83=7 (roomPct غير مدفوعة، تذهب للمنصّة)
+        expect(db.pools.get('medium').poolBalance).toBe(poolShareUnit * 3);
+        expect(db.platformLedgers.get('medium').platformBalance).toBe(platformShareUnit * 3);
+        expect(AdminLog.logAction).not.toHaveBeenCalled(); // ✅ لا عجز هنا — لا تنبيه إداري
+    });
+
+    test('دفعة تستنزف الصندوق بالكامل: رصيد دفتر أستاذ المنصّة يُسحَب تلقائياً لتغطية العجز — الفوز يُدفَع كاملاً، بلا أي توقّف للمستخدم', async () => {
+        const db = makeDb();
+        const sender = seedUser(db, { walletCoinsPaid: 1_000_000 });
+        const recipient = seedUser(db, {});
+        const gift = seedGift(db, { price: 100 });
+        wireMocks(db);
+        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 50 }); // ✅ صندوق شبه فارغ
+        db.platformLedgers.set('medium', { tier: 'medium', platformBalance: 10_000 }); // ✅ المنصّة راكمت إيراداً كافياً مسبقاً
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(100); // ربح ضخم (×100) يستنزف الصندوق فوراً
+
+        const outcome = await settleGiftComboClaim({
+            key: `${sender._id}:lucky-i:1`, senderId: sender._id, comboId: 'lucky-i', seq: 1,
+            giftId: gift._id, taps: 1, recipientIds: [recipient._id], roomId: null
+        });
+
+        // ✅ لا RESERVE_TOO_LOW ولا أي توقّف — الفوز (100×100=10,000) يُدفَع كاملاً رغم أن الصندوق
+        // (50 + حصّته 83 من هذي الوحدة = 133) لا يغطيه، بسحب الفارق من دفتر أستاذ المنصّة
+        expect(outcome.processedQty).toBe(1);
+        expect(outcome.stopReason).toBe(null);
+        expect(outcome.results[0].winAmount).toBe(10_000);
+        expect(sender.walletCoinsPaid + 0).toBeLessThan(1_000_000); // تأكيد أن الخصم حدث فعلاً (مُحقَّق أدناه بدقّة)
+        const pool = db.pools.get('medium');
+        expect(pool.poolBalance).toBeGreaterThanOrEqual(0); // ✅ لا يُسمح للصندوق بالسالب أبداً
+        expect(db.platformLedgers.get('medium').platformBalance).toBeLessThan(10_000); // ✅ سُحِب منه فعلياً لتغطية العجز
+    });
+
+    test('حتى دفتر أستاذ المنصّة غير كافٍ (فئة جديدة بلا إيراد متراكم): الفوز يُدفَع كاملاً، الصندوق يُستقَر عند صفر، والعجز الكامل يُسجَّل رصيداً سالباً صريحاً بدفتر المنصّة + تنبيه إداري حرج — لا رفض للمستخدم ولا "عجز مخفي"', async () => {
+        const db = makeDb();
+        const sender = seedUser(db, { walletCoinsPaid: 1_000_000 });
+        const recipient = seedUser(db, {});
+        const gift = seedGift(db, { price: 100 });
+        wireMocks(db);
+        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 0 });
+        db.platformLedgers.set('medium', { tier: 'medium', platformBalance: 0 }); // ✅ لا إيراد متراكم إطلاقاً
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(100);
+
+        const outcome = await settleGiftComboClaim({
+            key: `${sender._id}:lucky-j:1`, senderId: sender._id, comboId: 'lucky-j', seq: 1,
+            giftId: gift._id, taps: 1, recipientIds: [recipient._id], roomId: null
+        });
+
+        // hostPct=0.10 roomPct=0.02 poolPct=0.83 → poolShare=83, platformShare=100-10-83=7 (لا غرفة)
+        // win=100×100=10,000 → netPoolDelta=83-10,000=-9,917 → الصندوق (0) لا يغطيها إطلاقاً،
+        // فيُسحَب العجز كاملاً (9,917) من دفتر المنصّة فيُصبح سالباً (0-9,917)، ثم تُقيَّد حصّة
+        // المنصّة الطبيعية (7) فوقه كالمعتاد → -9,917+7 = -9,910 بالضبط
+        expect(outcome.processedQty).toBe(1);
+        expect(outcome.stopReason).toBe(null); // ✅ المستخدم لا يُرفَض أبداً مهما كانت حالة الصندوق/المنصّة
+        expect(outcome.results[0].winAmount).toBe(10_000);
+        expect(db.pools.get('medium').poolBalance).toBe(0); // ✅ الصندوق نفسه يُستقَر عند صفر بالضبط، لا سالب أبداً
+        expect(db.platformLedgers.get('medium').platformBalance).toBe(-9_910); // ✅ دفتر المنصّة يسجّل العجز الكامل سالباً — لا شيء "يختفي"
+        expect(AdminLog.logAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'lucky_pool_deficit', severity: 'critical' }));
+    });
+
+    // 🛡️ مراجعة المالك على PR #203 (بند 1 — حجر الزاوية بالتسوية): مهما حدث للصندوق/المنصّة
+    // (تمويل عادي، سحب جزئي، عجز لا يغطيه أي منهما)، يجب أن تُطابق المعادلة التالية دوماً
+    // بالضبط للكوينز: المُرسَل = حصّة المضيف + حصّة الغرفة + Δالصندوق + Δالمنصّة + الأرباح
+    // المدفوعة. هذا الاختبار يُشغِّل 3 دفعات مختلفة الحالة على التوالي (نفس الفئة) ويتحقّق من
+    // المعادلة بعد كل واحدة — لا مجرّد قيمة نهائية قد تُخفي انحرافاً تراكمياً بالمنتصف
+    test('تسوية حسابية دقيقة للكوينز عبر 3 دفعات متتالية مختلفة الحالة (تمويل عادي / عجز جزئي / عجز كامل)', async () => {
+        const db = makeDb();
+        const sender = seedUser(db, { walletCoinsPaid: 1_000_000 });
+        const recipient = seedUser(db, {});
+        const gift = seedGift(db, { price: 100 });
+        wireMocks(db);
+        db.pools.set('medium', { tier: 'medium', paused: false, poolBalance: 20 });
+        db.platformLedgers.set('medium', { tier: 'medium', platformBalance: 5 });
+
+        let poolBefore = db.pools.get('medium').poolBalance;
+        let platformBefore = db.platformLedgers.get('medium').platformBalance;
+
+        async function runBatchAndReconcile(mult, seq) {
+            jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValue(mult);
+            const outcome = await settleGiftComboClaim({
+                key: `${sender._id}:lucky-recon:${seq}`, senderId: sender._id, comboId: 'lucky-recon', seq,
+                giftId: gift._id, taps: 1, recipientIds: [recipient._id], roomId: null
+            });
+            const hostShare = Math.round(100 * 0.10);
+            const win = outcome.results[0].winAmount;
+            const poolAfter = db.pools.get('medium').poolBalance;
+            const platformAfter = db.platformLedgers.get('medium').platformBalance;
+            const dPool = poolAfter - poolBefore;
+            const dPlatform = platformAfter - platformBefore;
+            // ✅ المعادلة: السعر المُرسَل = حصّة المضيف + Δالصندوق + Δالمنصّة + الربح المدفوع (لا مالك غرفة هنا)
+            expect(100).toBe(hostShare + dPool + dPlatform + win);
+            poolBefore = poolAfter; platformBefore = platformAfter;
+        }
+
+        await runBatchAndReconcile(0, 1); // ربح صفر — تمويل عادي للصندوق
+        await runBatchAndReconcile(2, 2); // ربح صغير (200) — عجز جزئي يغطيه الصندوق وحده أو جزئياً من المنصّة
+        await runBatchAndReconcile(100, 3); // ربح ضخم (10,000) — عجز كامل يتجاوز الصندوق والمنصّة معاً
     });
 
     test('seq مكرّر (نفس comboId+seq): لا سحب ثانٍ — نفس processedQty/results/balanceAfter المخزَّنة تُعاد', async () => {

@@ -18072,10 +18072,15 @@ function giftImg(url, size) {
 // صغيرة واحدة لكل جلسة كومبو — زر الكومبو العائم، لا حاجة لسِعة ثابتة خاصة بها). data-gift-*
 // تحمل الأصل الكامل/الأيقونة الاحتياطية لـwireGiftImgFallbacks أدناه (الاحتياط الفعلي بخطوتين)
 function giftEmojiOrImgHTML(gift, px, fetchSize) {
-    if (gift && gift.imageUrl) {
-        const src = giftImg(gift.imageUrl, fetchSize || px);
+    // 🛡️ fix/lucky-core (مراجعة المالك — بند 3): emitGiftSent يبثّ الحقل باسم gift.image (لا
+    // gift.imageUrl) — الشريط الجانبي للمُرسِل يُبنى من كائن Gift المحلي (imageUrl)، لكن شريط
+    // بقية المشاهدين (gfxFeedShowOrBump) يُبنى من حمولة البثّ هذي بالضبط، فكان يفشل الشرط دوماً
+    // ويظهر 🎁 الثابت حتى لو الصورة الحقيقية موجودة فعلياً وقابلة للتحميل
+    const imageUrl = (gift && (gift.imageUrl || gift.image)) || null;
+    if (imageUrl) {
+        const src = giftImg(imageUrl, fetchSize || px);
         const icon = escapeHtml(gift.icon || '🎁');
-        return `<img src="${src}" data-gift-original-src="${gift.imageUrl}" data-gift-fallback-icon="${icon}" alt="" loading="lazy" decoding="async" style="width:${px}px;height:${px}px;object-fit:contain;display:block">`;
+        return `<img src="${src}" data-gift-original-src="${imageUrl}" data-gift-fallback-icon="${icon}" alt="" loading="lazy" decoding="async" style="width:${px}px;height:${px}px;object-fit:contain;display:block">`;
     }
     return `<span>${escapeHtml((gift && gift.icon) || '🎁')}</span>`;
 }
@@ -18869,10 +18874,11 @@ function startLuckyComboSession(ctx) {
         setTimeout(() => el.remove(), 900);
     }
     function pillTap(cost) { pillBalance -= cost; renderPillAmount(); floatPillDelta(-cost); }
-    function pillWin(amount) {
+    // 🐛 إصلاح (تدقيق هدايا الحظ، بند 2): pillBalance يُضبَط من balanceAfter السيرفر أصلاً قبل
+    // هذا النداء (يتضمّن الربح فعلاً) — هذي الدالة بصريّة بحتة الآن (طائر الرقم + نبضة)، لا تُعدِّل
+    // pillBalance إطلاقاً، وإلا يُضاف الربح مرتين (كان هذا سبب تباين البالونة عن شيت الهدية)
+    function pillWinEffect(amount) {
         if (amount <= 0) return;
-        pillBalance += amount;
-        renderPillAmount();
         floatPillDelta(amount);
         pillEl.classList.add('win-pulse');
         setTimeout(() => pillEl.classList.remove('win-pulse'), 400);
@@ -18894,12 +18900,19 @@ function startLuckyComboSession(ctx) {
             setHeaderCoinsSilent(balance);
             const results = (res && res.results) || [];
             if (results.length > 0) LuckyGiftUI.showBatchResultEffect(getGiftStageOverlay(), results);
-            pillBalance = balance; // ✅ يزامن أي انحراف (ربح) بالرقم المرجعي من السيرفر مباشرة
+            // 🐛 إصلاح (تدقيق هدايا الحظ، بند 1/2): balanceAfter من السيرفر يتضمّن أي ربح هذي
+            // الدفعة فعلاً — يُعتمَد وحده، بلا أي إضافة ثانية فوقه (كانت تجعل البالونة تُظهر
+            // رقماً أكبر من شيت الهدية/الرأس بمقدار الربح بالضبط، راجع pillWinEffect أعلاه)
+            pillBalance = balance;
+            renderPillAmount();
             const totalWinThisAck = results.reduce((sum, r) => sum + (r.winAmount || 0), 0);
-            if (totalWinThisAck > 0) pillWin(totalWinThisAck); else renderPillAmount();
-            // ✅ "دفع جزئي بقدر المستطاع" (السيرفر يُرجع processedQty أقل من qtyRequested عند
-            // نفاد الرصيد منتصف الدفعة) — نُصحِّح العدّاد المتفائل ونفتح شيت "رصيدك لا يكفي"
-            const shortfall = (res && typeof res.qtyRequested === 'number' && typeof res.processedQty === 'number')
+            if (totalWinThisAck > 0) pillWinEffect(totalWinThisAck);
+            // 🐛 إصلاح (تدقيق هدايا الحظ، بند D/5): شيت "رصيدك لا يكفي" يُفتَح الآن فقط لو السبب
+            // الحقيقي INSUFFICIENT_FUNDS (نفاد رصيد المستخدم فعلاً) — لا لأي توقّف آخر. السيرفر
+            // لم يعد يُرجع RESERVE_TOO_LOW أصلاً لهذا المسار (راجع settleLuckyComboClaimInner —
+            // الصندوق يُموَّل تلقائياً ولا يوقف مستخدماً أبداً)، لكن هذا الفحص يبقى كحارس صريح
+            // كي لا يُفتَح شيت "الرصيد" مجدداً لسبب غير متعلّق بالرصيد لو أُضيف سبب توقّف آخر لاحقاً
+            const shortfall = (res && res.stopReason === 'INSUFFICIENT_FUNDS' && typeof res.qtyRequested === 'number' && typeof res.processedQty === 'number')
                 ? Math.max(0, res.qtyRequested - res.processedQty) : 0;
             if (shortfall > 0) {
                 count = Math.max(0, count - shortfall);
@@ -18931,7 +18944,11 @@ function startLuckyComboSession(ctx) {
             }
             pendingUnits = Math.max(0, pendingUnits - (taps || 0));
             gfxBumpSideBanner(count, pendingUnits);
-            if (code !== 'RATE_LIMITED') showNotification('تعذّر إرسال بعض هدايا الحظ، أُعيد رصيدها', 'error');
+            // 🐛 إصلاح (تدقيق هدايا الحظ، بند 5): كانت تُظهر دوماً نفس الرسالة العامة بصرف النظر
+            // عن سبب الرفض الحقيقي — السيرفر يُرجع رسالة عربية واضحة لكل سبب (AGE_GATE،
+            // DAILY_SPEND_LIMIT، LUCKY_TIER_PAUSED، ...) بالفعل (راجع prepareLuckyComboSend/
+            // settleLuckyComboClaimInner بـgiftController.js)؛ تُعرَض الآن لو وصلت، لا نص ثابت
+            if (code !== 'RATE_LIMITED') showNotification(message || 'تعذّر إرسال بعض هدايا الحظ، أُعيد رصيدها', 'error');
         }
     });
 
@@ -19835,7 +19852,10 @@ const GFX_COMBO_RETRY_DELAYS_MS = [300, 600, 1200];
 const GFX_COMBO_DEFINITIVE_FAIL_CODES = new Set([
     'INSUFFICIENT', 'BAD_QTY', 'BAD_SEQ', 'BAD_TAPS', 'BAD_COMBO_ID',
     'NO_GIFT', 'NO_ROOM', 'NO_RECIPIENTS', 'NO_VALID_RECIPIENTS', 'NO_SENDER',
-    'AGE_GATE' // ✅ fix/gift-send-batching: هدايا حظ لمرسل دون 18 — إعادة المحاولة ستفشل دوماً بنفس السبب
+    'AGE_GATE', // ✅ fix/gift-send-batching: هدايا حظ لمرسل دون 18 — إعادة المحاولة ستفشل دوماً بنفس السبب
+    // 🐛 إصلاح (تدقيق هدايا الحظ، بند 5): كانتا غائبتين — تُعاد محاولتهما 3 مرات عبثاً قبل
+    // الفشل رغم أن كلتيهما ستفشل بنفس السبب حتماً (سقف يومي/فئة موقوفة إدارياً)
+    'DAILY_SPEND_LIMIT', 'LUCKY_TIER_PAUSED'
 ]);
 // ✅ مراجعة المالك (fix/gift-send-batching، الجولة 2): "accumulate while in-flight فقط" لا
 // يكفي — بزمن ack منخفض (~30-50ms، كالطبيعي محلياً/شبكة جيدة) يكاد كل ضغطة تصل قبل أن ينتهي

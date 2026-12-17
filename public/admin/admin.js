@@ -1282,8 +1282,11 @@ class AdminDashboard {
             const data = await this.api('GET', '/lucky-gift/overview');
             const tiers = ['normal', 'medium', 'premium'];
             c.innerHTML = `
-                <div class="alert alert-info" style="margin-bottom:16px;">مجموع الاحتمالات بكل فئة بوحدة ppm (جزء من مليون) يجب أن يساوي 1,000,000 تماماً. كل حفظ ينشئ نسخة جديدة غير قابلة للتعديل ويتطلب سبباً. RTP يُحسَب من الخادم ويظهر هنا وبصفحة قواعد المستخدم.</div>
-                ${tiers.map(t => this.renderLuckyGiftTierCard(t, data.activeTables.find(a => a && a.tier === t), data.pools.find(p => p.tier === t), data.monitoring.find(m => m.tier === t))).join('')}
+                ${tiers.map(t => this.renderLuckyGiftTierCard(
+                    t, data.activeTables.find(a => a && a.tier === t), data.pools.find(p => p.tier === t),
+                    data.monitoring.find(m => m.tier === t), data.today?.find(x => x.tier === t),
+                    data.platformLedgers?.find(x => x.tier === t)
+                )).join('')}
                 <div class="card p-3" style="margin-bottom:16px;">
                     <h3><i class="fas fa-history"></i> سجلّ نسخ الاحتمالات</h3>
                     <button type="button" class="btn btn-secondary btn-sm" id="loadLuckyOddsHistoryBtn"><i class="fas fa-list"></i> عرض السجلّ الكامل</button>
@@ -1322,47 +1325,68 @@ class AdminDashboard {
         }
     }
 
-    renderLuckyGiftTierCard(tierKey, table, pool, monitoring) {
+    // 🛡️ fix/lucky-core (بند 6 — لوحة إدارة مبسّطة): ضوء حالة + رصيد الصندوق + إحصائية اليوم
+    // (المُرسَل/المدفوع للاعبين/حصّة المضيف/إيراد المنصّة/RTP الفعلي) أعلى البطاقة دوماً ظاهرة؛
+    // كل ما عدا ذلك (جداول ppm، النِّسَب، الحفظ كنسخة، التاريخ) أصبح تحت "متقدّم" قابل للطيّ
+    STATUS_LIGHT_LABELS = { green: '🟢 سليم', yellow: '🟡 دون المُوصى به', red: '🔴 دون الحد الأدنى', gray: '⚪ لا هدايا في هذه الفئة' };
+
+    renderLuckyGiftTierCard(tierKey, table, pool, monitoring, todayStats, platformLedger) {
         const odds = table?.odds || [];
         const dayStats = monitoring?.windows?.day;
         const monitoringAlertAny = monitoring && Object.values(monitoring.windows).some(w => w.alert);
+        const light = pool?.hasGifts === false ? 'gray' : (pool?.statusLight || 'green');
+        const rtpPct = todayStats && todayStats.actualRtp !== null ? (todayStats.actualRtp * 100).toFixed(1) + '%' : '—';
         return `
         <div class="card p-3" data-lucky-tier="${tierKey}" style="margin-bottom:16px;">
-            <h3>فئة: ${this.LUCKY_TIER_LABELS[tierKey]} ${table ? `<span class="badge" style="font-weight:normal;">نسخة v${table.version}</span>` : '<span class="text-danger">لا جدول نشِط</span>'}</h3>
-            ${pool?.paused ? `<div class="alert alert-danger" style="margin:8px 0;">⏸️ موقوفة تلقائياً: ${escapeHtml(pool.pausedReason || '')} — <button type="button" class="btn btn-sm btn-primary" data-resume-lucky-tier="${tierKey}">استئناف الفئة</button></div>` : ''}
-            ${monitoringAlertAny ? `<div class="alert alert-warning" style="margin:8px 0;">⚠️ انحراف إحصائي ملحوظ (|z|>3) بإحدى النوافذ — راجع المراقبة أدناه</div>` : ''}
-            <div class="table-responsive"><table class="table">
-                <thead><tr><th>المضاعف ×</th><th>الاحتمال ppm (من مليون)</th><th></th></tr></thead>
-                <tbody>
-                    ${odds.map((row) => `
-                        <tr data-odds-row>
-                            <td><input type="number" class="form-control" data-odds-multiplier value="${row.multiplier}" step="1" min="0"></td>
-                            <td><input type="number" class="form-control" data-odds-ppm value="${row.ppm}" step="1" min="0"></td>
-                            <td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>
-                        </tr>
-                    `).join('')}
-                </tbody>
-            </table></div>
-            <button type="button" class="btn btn-secondary btn-sm" data-add-odds-row style="margin-bottom:10px;"><i class="fas fa-plus"></i> إضافة صف</button>
-            <div class="row">
-                <div class="form-group"><label>حصة المضيف % (hostPct)</label><input type="number" class="form-control" data-host-pct value="${((table?.hostPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
-                <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${((table?.roomPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
-                <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${((table?.poolPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
+            <h3>فئة: ${this.LUCKY_TIER_LABELS[tierKey]} <span class="badge" style="font-weight:normal;">${this.STATUS_LIGHT_LABELS[light]}</span></h3>
+            ${pool?.paused ? `<div class="alert alert-danger" style="margin:8px 0;">⏸️ موقوفة يدوياً: ${escapeHtml(pool.pausedReason || '')} — <button type="button" class="btn btn-sm btn-primary" data-resume-lucky-tier="${tierKey}">استئناف الفئة</button></div>` : ''}
+            <div class="row" style="margin-bottom:8px;">
+                <div class="form-group"><label>رصيد الصندوق</label><div style="font-size:18px;font-weight:bold;" data-pool-balance>${(pool?.poolBalance || 0).toLocaleString('en-US')} كوينز</div></div>
+                <div class="form-group"><label>اليوم: المُرسَل</label><div>${(todayStats?.totalSent || 0).toLocaleString('en-US')}</div></div>
+                <div class="form-group"><label>اليوم: المدفوع للاعبين</label><div>${(todayStats?.paidToPlayers || 0).toLocaleString('en-US')}</div></div>
+                <div class="form-group"><label>اليوم: حصّة المضيف</label><div>${(todayStats?.hostShare || 0).toLocaleString('en-US')}</div></div>
+                <div class="form-group"><label>اليوم: إيراد المنصّة</label><div>${(todayStats?.platformRevenue || 0).toLocaleString('en-US')}</div></div>
+                <div class="form-group"><label>اليوم: RTP الفعلي</label><div>${rtpPct}</div></div>
             </div>
-            <div class="form-group"><label>سبب الحفظ (إلزامي، يُسجَّل بالنسخة)</label><input type="text" class="form-control" data-save-reason placeholder="مثال: تخفيض RTP لرمضان"></div>
-            <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
-            <div style="margin-bottom:10px;"><button type="button" class="btn btn-primary btn-sm" data-save-lucky-tier="${tierKey}"><i class="fas fa-save"></i> حفظ كنسخة جديدة</button></div>
-            ${dayStats ? `<div style="margin:10px 0;font-size:13px;color:#9ca3af;">مراقبة RTP (24 ساعة): سحوبات ${dayStats.draws} · RTP الفعلي ${dayStats.actualRtp !== null ? (dayStats.actualRtp * 100).toFixed(2) + '%' : '—'} · z-score ${dayStats.zScore !== null ? dayStats.zScore.toFixed(2) : '—'} ${dayStats.alert ? '<span class="text-danger">⚠️ تنبيه</span>' : ''}</div>` : ''}
-            <div style="display:flex;align-items:center;gap:10px;border-top:1px solid #2a2f45;padding-top:10px;flex-wrap:wrap;">
-                <span>رصيد الصندوق: <strong data-pool-balance>${(pool?.poolBalance || 0).toLocaleString('en-US')}</strong> كوينز</span>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                <span style="font-size:13px;color:${(platformLedger?.platformBalance || 0) < 0 ? '#f87171' : '#9ca3af'};">${(platformLedger?.platformBalance || 0) < 0 ? '⚠️ ' : ''}رصيد المنصة (يُستخدَم تلقائياً لتغطية أي عجز بالصندوق، وقد يصبح سالباً إذا تجاوز العجز الرصيد): <strong>${(platformLedger?.platformBalance || 0).toLocaleString('en-US')}</strong> كوينز</span>
                 <input type="number" class="form-control" style="width:140px;" placeholder="المبلغ" data-topup-amount="${tierKey}" min="1">
-                <button type="button" class="btn btn-primary btn-sm" data-topup-tier="${tierKey}"><i class="fas fa-plus"></i> إضافة رصيد للصندوق</button>
+                <button type="button" class="btn btn-primary btn-sm" data-topup-tier="${tierKey}"><i class="fas fa-plus"></i> إضافة رصيد للصندوق يدوياً</button>
             </div>
-            ${pool?.minSafeReserve != null ? `
-            <div style="margin-top:8px;font-size:13px;color:${pool.belowMinSafeReserve ? '#f87171' : '#9ca3af'};">
-                ${pool.belowMinSafeReserve ? '⚠️ ' : ''}الحد الأدنى للاحتياطي (دونه تتوقف الفئة تلقائياً): ${pool.minSafeReserve.toLocaleString('en-US')} كوينز
-                · الاحتياطي المُوصى به (يغطي أي طلب مفرد): ${(pool.recommendedReserve || 0).toLocaleString('en-US')} كوينز
-            </div>` : ''}
+            <details>
+                <summary style="cursor:pointer;color:#9ca3af;margin-bottom:10px;">متقدّم (جداول الاحتمالات، النِّسَب، المراقبة)</summary>
+                <div class="alert alert-info" style="margin-bottom:16px;">مجموع الاحتمالات بكل فئة بوحدة ppm (جزء من مليون) يجب أن يساوي 1,000,000 تماماً. كل حفظ ينشئ نسخة جديدة غير قابلة للتعديل ويتطلب سبباً. RTP يُحسَب من الخادم ويظهر هنا وبصفحة قواعد المستخدم.</div>
+                <h4 style="margin-top:10px;">${table ? `نسخة الجدول النشِطة v${table.version}` : ''} ${!table ? '<span class="text-danger">لا جدول نشِط</span>' : ''}</h4>
+                ${monitoringAlertAny ? `<div class="alert alert-warning" style="margin:8px 0;">⚠️ انحراف إحصائي ملحوظ (|z|>3) بإحدى النوافذ — راجع المراقبة أدناه</div>` : ''}
+                <div class="table-responsive"><table class="table">
+                    <thead><tr><th>المضاعف ×</th><th>الاحتمال ppm (من مليون)</th><th></th></tr></thead>
+                    <tbody>
+                        ${odds.map((row) => `
+                            <tr data-odds-row>
+                                <td><input type="number" class="form-control" data-odds-multiplier value="${row.multiplier}" step="1" min="0"></td>
+                                <td><input type="number" class="form-control" data-odds-ppm value="${row.ppm}" step="1" min="0"></td>
+                                <td><button type="button" class="btn-action btn-delete" data-remove-odds-row><i class="fas fa-trash"></i></button></td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table></div>
+                <button type="button" class="btn btn-secondary btn-sm" data-add-odds-row style="margin-bottom:10px;"><i class="fas fa-plus"></i> إضافة صف</button>
+                <div class="row">
+                    <div class="form-group"><label>حصة المضيف % (hostPct)</label><input type="number" class="form-control" data-host-pct value="${((table?.hostPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
+                    <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${((table?.roomPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
+                    <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${((table?.poolPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
+                </div>
+                <div style="margin:6px 0 10px;font-size:12px;color:#9ca3af;">ملاحظة: حصة الغرفة (roomPct) تُدفَع فعلياً فقط لو كانت الهدية داخل غرفة مملوكة لطرف ثالث (لا المُرسِل ولا المستلِم). لو أُرسلت الهدية بلا غرفة، أو بغرفة يملكها المُرسِل أو المستلِم نفسه، فحصّة الغرفة الاسمية لا تُدفَع لأحد — تذهب كاملة لإيراد المنصّة بدل أن "تضيع" بلا أي قيد.</div>
+                <div class="form-group"><label>سبب الحفظ (إلزامي، يُسجَّل بالنسخة)</label><input type="text" class="form-control" data-save-reason placeholder="مثال: تخفيض RTP لرمضان"></div>
+                <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
+                <div style="margin-bottom:10px;"><button type="button" class="btn btn-primary btn-sm" data-save-lucky-tier="${tierKey}"><i class="fas fa-save"></i> حفظ كنسخة جديدة</button></div>
+                ${dayStats ? `<div style="margin:10px 0;font-size:13px;color:#9ca3af;">مراقبة RTP (24 ساعة): سحوبات ${dayStats.draws} · RTP الفعلي ${dayStats.actualRtp !== null ? (dayStats.actualRtp * 100).toFixed(2) + '%' : '—'} · z-score ${dayStats.zScore !== null ? dayStats.zScore.toFixed(2) : '—'} ${dayStats.alert ? '<span class="text-danger">⚠️ تنبيه</span>' : ''}</div>` : ''}
+                ${pool?.minSafeReserve != null ? `
+                <div style="margin-top:8px;font-size:13px;color:${pool.belowMinSafeReserve ? '#f87171' : '#9ca3af'};">
+                    ${pool.belowMinSafeReserve ? '⚠️ ' : ''}الحد الأدنى للاحتياطي: ${pool.minSafeReserve.toLocaleString('en-US')} كوينز
+                    · الاحتياطي المُوصى به (يغطي أي طلب مفرد): ${(pool.recommendedReserve || 0).toLocaleString('en-US')} كوينز
+                </div>` : ''}
+            </details>
         </div>`;
     }
 
