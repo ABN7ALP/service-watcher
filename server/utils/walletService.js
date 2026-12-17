@@ -71,6 +71,72 @@ async function post(entries, session) {
     return results;
 }
 
+// ✅ محافظ coins_* الثلاث فقط تُحدِّث مرآة coins/balance — beans_w/beans_p/usd_cents/
+// agent_inventory عملات مختلفة تماماً لا تدخل بحساب coins إطلاقاً (نفس منطق post() أعلاه)
+const COINS_MIRROR_WALLETS = new Set(['coins_paid', 'coins_bonus', 'coins_lucky']);
+
+/**
+ * 🛡️ perf/lucky-roundtrips: نسخة bulk من post() أعلاه — بدل (findOne + findOneAndUpdate +
+ * updateOne؟ + create) لكل entry (حتى 4 رحلات ذهاب-إياب × N قيد)، نداءان ثابتان بصرف النظر عن
+ * عدد القيود: bulkWrite واحد على User (كل خصم/إيداع + مرآة coins/balance محسوبة بخط أنابيب
+ * تجميع MongoDB من القيمة الحالية مباشرة — بلا أي قراءة عودة)، وinsertMany واحد على
+ * LedgerEntry. balanceAfter يُحسَب بالذاكرة من القيم المعروفة مسبقاً (قراءة أولية) + delta —
+ * لا حاجة لقراءة ما بعد الكتابة. الحارسة الذرّية بالخصم نفسها ($gte بالمرشِّح) محفوظة بالضبط،
+ * لكن bulkWrite لا يرمي خطأً لو لم يُطابِق مرشِّح عملية بعينها (خلاف findOneAndUpdate) — matchedCount
+ * الإجمالي يُقارَن بعدد القيود، فأي عدم تطابق واحد (سباق حقيقي) يُسقِط الدفعة بالكامل (retryable)
+ * بدل الاستمرار وكأن الخصم نجح فعلياً. idempotencyKey لا يزال يُكتَب (الفهرس unique يبقى حارساً
+ * لأي استدعاء مستقبلي آخر لهذا السجلّ) لكن بلا فحص findOne مسبق هنا تحديداً — الحارس الأعلى
+ * (GiftComboTx.key الفريد + مسار DUPLICATE_SEQ) يكفي لمنع إعادة تنفيذ هذي الدالة بالذات على
+ * نفس الطلب فعلياً (راجع giftController.js/settleLuckyComboClaimInner)
+ * @param {Array<{user, wallet, delta:number, type, refType?, refId?, idempotencyKey, meta?, balanceAfter:number}>} entries
+ *   balanceAfter هنا مطلوب من المستدعي نفسه (محسوب بالذاكرة من قيمه المعروفة مسبقاً)
+ * @param {import('mongoose').ClientSession} session
+ */
+async function postBulk(entries, session) {
+    if (!session) throw new Error('walletService.postBulk يتطلب session ضمن معاملة Mongo فعلية');
+    if (!Array.isArray(entries) || entries.length === 0) {
+        throw new Error('walletService.postBulk: entries يجب أن تكون مصفوفة غير فارغة');
+    }
+
+    const userOps = entries.map((entry) => {
+        const { user, wallet, delta, balanceAfter } = entry;
+        if (!user || !wallet || !Number.isInteger(delta) || delta === 0 || !Number.isFinite(balanceAfter)) {
+            throw new Error('walletService.postBulk: entry غير مكتمل (user/wallet/delta/balanceAfter مطلوبة)');
+        }
+        const userField = WALLET_TO_USER_FIELD[wallet];
+        if (!userField) throw new Error(`walletService.postBulk: محفظة غير معروفة "${wallet}"`);
+
+        const filter = { _id: user };
+        if (delta < 0) filter[userField] = { $gte: -delta };
+
+        const updatePipeline = [{ $set: { [userField]: { $add: [`$${userField}`, delta] } } }];
+        if (COINS_MIRROR_WALLETS.has(wallet)) {
+            updatePipeline.push({
+                $set: {
+                    coins: { $add: ['$walletCoinsPaid', '$walletCoinsBonus', { $ifNull: ['$walletCoinsLucky', 0] }] },
+                    balance: { $divide: [{ $round: ['$walletUsdCents', 0] }, 100] }
+                }
+            });
+        }
+        return { updateOne: { filter, update: updatePipeline } };
+    });
+
+    const bulkResult = await User.bulkWrite(userOps, { session, ordered: true });
+    // ✅ matchedCount الإجمالي يجب أن يساوي عدد العمليات بالضبط — أي نقص (مرشِّح $gte لم يُطابِق،
+    // أي خصم تجاوز الرصيد الفعلي تحت سباق حقيقي) يعني خصماً لم يُنفَّذ صامتاً، فيُسقِط الدفعة
+    // بالكامل (retryable: المعاملة تُعاد ببيانات طازجة بدل الاستمرار وكأن كل شيء خُصِم فعلاً)
+    if (bulkResult.matchedCount !== userOps.length) {
+        throw Object.assign(new Error('رصيد غير كافٍ لإتمام العملية تحت تزامن حقيقي — إعادة محاولة ببيانات طازجة'), { code: 'WALLET_RACE', retryable: true });
+    }
+
+    const ledgerDocs = entries.map((entry) => ({
+        user: entry.user, wallet: entry.wallet, delta: entry.delta, balanceAfter: entry.balanceAfter,
+        type: entry.type, refType: entry.refType || null, refId: entry.refId || null,
+        idempotencyKey: entry.idempotencyKey, meta: entry.meta || {}
+    }));
+    return LedgerEntry.insertMany(ledgerDocs, { session });
+}
+
 /**
  * يحسب كيفية تقسيم خصم كوينز بين الأرصدة (البونص أولاً، ثم ربح الحظ، ثم المدفوع) بناءً على
  * قراءة حيّة لرصيد المستخدم ضمن نفس المعاملة — القراءة الحيّة + حارسات $gte بـpost() معاً
@@ -101,4 +167,4 @@ function idempotencyKeyFor(...parts) {
     return parts.map(String).join(':');
 }
 
-module.exports = { post, computeCoinSpendSplit, idempotencyKeyFor, WALLET_TO_USER_FIELD };
+module.exports = { post, postBulk, computeCoinSpendSplit, idempotencyKeyFor, WALLET_TO_USER_FIELD };

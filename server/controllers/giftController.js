@@ -1418,7 +1418,9 @@ async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, 
     // 🐛 إصلاح: select كان يقتصر على lucky/isActive فقط — price/discountedPrice/name
     // (تحتاجهما prepareLuckyComboSend لحساب السعر وrunLuckyComboSideEffects للبث) كانت
     // undefined دوماً، فكل وحدة تفشل فوراً بـ"amount يجب أن يكون عدداً صحيحاً موجباً"
-    const earlyGift = await Gift.findById(giftId).select('lucky isActive price discountedPrice name');
+    // 🛡️ perf/lucky-roundtrips: Gift لا يتغيّر إلا بحفظ إداري — ذاكرة مؤقتة بدل قراءة لكل إرسال
+    const { getCachedGift } = require('../utils/luckySendCache');
+    const earlyGift = await getCachedGift(giftId, (id) => Gift.findById(id).select('lucky isActive price discountedPrice name'));
     if (earlyGift && earlyGift.isActive && earlyGift.lucky && earlyGift.lucky.tier) {
         return settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift: earlyGift, taps, recipientIds, roomId });
     }
@@ -1529,7 +1531,9 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
 
     const tier = gift.lucky.tier;
     const { getActiveTable } = require('../utils/luckyOddsSeed');
-    const oddsTable = await getActiveTable(tier, 'base');
+    // 🛡️ perf/lucky-roundtrips: جدول الاحتمالات يتغيّر فقط بإصدار إداري جديد — ذاكرة مؤقتة
+    const { getCachedOddsTable } = require('../utils/luckySendCache');
+    const oddsTable = await getCachedOddsTable(tier, 'base', getActiveTable);
     if (!oddsTable) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
 
     const price = gift.discountedPrice || gift.price;
@@ -1564,9 +1568,14 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
     const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
     const maxMultiplier = Math.max(...prepared.oddsTable.odds.map(o => o.multiplier));
     const dailyLimit = prepared.sender.luckyGiftDailyLimit;
-    const day = LuckyDailySpend.todayKey();
+    // ✅ perf/lucky-roundtrips: day فقط لو حدٌّ فعلي مضبوط — بلا ذلك، عدّاد الإنفاق لا يُلمَس إطلاقاً
+    const day = (dailyLimit && dailyLimit > 0) ? LuckyDailySpend.todayKey() : null;
 
-    let claim, txError, updatedSender, processedQty, results, stopReason;
+    const senderObjId = new mongoose.Types.ObjectId(senderId);
+    const receiverObjId = new mongoose.Types.ObjectId(prepared.receiverId);
+    const roomOwnerObjId = prepared.roomOwnerId ? new mongoose.Types.ObjectId(prepared.roomOwnerId) : null;
+
+    let claim, txError, updatedSenderCoins, processedQty, results, stopReason;
     const timings = {};
     try {
         await runMoneyTransaction(async (session) => {
@@ -1590,21 +1599,37 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 }
                 throw claimError;
             }
+            timings.claimCreateMs = Date.now() - t;
 
-            // ✅ قراءة واحدة لكل مُدخَل — لا Promise.all (بلا أكثر من عملية واحدة بنفس session بنفس اللحظة)
-            const pool = await LuckyGiftPool.getOrCreate(prepared.tier, session);
-            if (pool.paused) {
+            // 🛡️ perf/lucky-roundtrips: قراءة مُجمَّعة واحدة (aggregate + $lookup) بدل 4 قراءات
+            // منفصلة (الصندوق/المرسل/المستلم/عدّاد الإنفاق) — راجع LuckyGiftPool.readBatchState.
+            // المسار البارد (null) يعني الصندوق نفسه غير موجود بعد لهذي الفئة — مرة واحدة فعلياً
+            // لكل فئة (3 فئات فقط بالتطبيق)، لا لكل مستخدم/إرسال
+            t = Date.now();
+            let state = await LuckyGiftPool.readBatchState(session, {
+                tier: prepared.tier, senderId: senderObjId, receiverId: receiverObjId, roomOwnerId: roomOwnerObjId, day
+            });
+            if (!state) {
+                await LuckyGiftPool.getOrCreate(prepared.tier, session);
+                state = await LuckyGiftPool.readBatchState(session, {
+                    tier: prepared.tier, senderId: senderObjId, receiverId: receiverObjId, roomOwnerId: roomOwnerObjId, day
+                });
+            }
+            if (state.pool.paused) {
                 throw Object.assign(new Error(`هدايا الحظ لفئة "${prepared.tier}" متوقفة مؤقتاً لمراجعة إدارية — حاول لاحقاً`), { code: 'LUCKY_TIER_PAUSED' });
             }
-            const seed = await LuckySeed.getOrCreate(senderId, session);
-            const senderWallet = await User.findById(senderId).select('walletCoinsBonus walletCoinsLucky walletCoinsPaid').session(session);
-            const spendDoc = (dailyLimit && dailyLimit > 0) ? await LuckyDailySpend.getOrCreate(senderId, day, session) : null;
             timings.readMs = Date.now() - t;
+
+            // ✅ يدمج "قراءة البذرة" و"حجز نطاق nonce للدفعة كاملة" بنداء واحد — راجع تعليق
+            // LuckySeed.reserveNonceRange الكامل بالنموذج
+            t = Date.now();
+            const seedState = await LuckySeed.reserveNonceRange(senderObjId, qtyRequested, session);
+            timings.seedMs = Date.now() - t;
 
             // ✅ نفس بوابة enforceDailySpendLimit السابقة بالضبط: رفض الدفعة بأكملها مقدَّماً لو
             // كامل الطلب (qtyRequested×السعر) يتجاوز السقف — لا تعبئة جزئية هنا (بعكس الاحتياطي/
             // الرصيد)، فهذا حارس "قبل الحدوث" صريح بتصميمه الأصلي، لا نقطة توقّف بمنتصف الدفعة
-            if (spendDoc && (spendDoc.spentCoins || 0) + (prepared.price * qtyRequested) > dailyLimit) {
+            if (day && ((state.spendDoc && state.spendDoc.spentCoins) || 0) + (prepared.price * qtyRequested) > dailyLimit) {
                 throw Object.assign(
                     new Error(`تجاوزت سقف إنفاقك اليومي على هدايا الحظ (${dailyLimit.toLocaleString('en-US')} كوينز) — عدِّله من إعداداتك إن أردت`),
                     { code: 'DAILY_SPEND_LIMIT' }
@@ -1613,15 +1638,21 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 
             // ✅ كل ما يلي بالذاكرة فقط — بلا أي استعلام قاعدة بيانات داخل الحلقة
             t = Date.now();
-            let localPool = pool.poolBalance;
-            let bonus = senderWallet.walletCoinsBonus || 0, lucky = senderWallet.walletCoinsLucky || 0, paid = senderWallet.walletCoinsPaid || 0;
-            let nonce = seed.nonce;
-            let reserveInsufficientAtUnit = false;
+            let localPool = state.pool.poolBalance;
+            let bonus = (state.sender && state.sender.walletCoinsBonus) || 0;
+            let lucky = (state.sender && state.sender.walletCoinsLucky) || 0;
+            let paid = (state.sender && state.sender.walletCoinsPaid) || 0;
+            // ✅ تُتبَّع هنا أيضاً بالذاكرة (لا قراءة عودة بعد الكتابة) كي يُحسَب balanceAfter كل
+            // قيد دفتر أستاذ بدقة دون أي round trip إضافي — راجع walletService.postBulk
+            let hostBeansW = (state.receiver && state.receiver.walletBeansW) || 0;
+            let hostBeansP = (state.receiver && state.receiver.walletBeansP) || 0;
+            let roomBeansW = (state.roomOwner && state.roomOwner.walletBeansW) || 0;
+            let roomBeansP = (state.roomOwner && state.roomOwner.walletBeansP) || 0;
+            let nonce = seedState.startNonce;
 
             for (let i = 0; i < qtyRequested; i++) {
                 if (!checkUnitReserveSufficient({ poolBalance: localPool, maxMultiplier, price: prepared.price })) {
                     stopReason = 'RESERVE_TOO_LOW';
-                    reserveInsufficientAtUnit = true;
                     break;
                 }
                 if (bonus + lucky + paid < prepared.price) { stopReason = 'INSUFFICIENT_FUNDS'; break; }
@@ -1630,22 +1661,18 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 const fromLucky = Math.min(lucky, prepared.price - fromBonus);
                 const fromPaid = prepared.price - fromBonus - fromLucky;
 
-                const roll = provablyFair.rollPpm(seed.serverSeed, seed.clientSeed, nonce, 'lucky');
+                const roll = provablyFair.rollPpm(seedState.serverSeed, seedState.clientSeed, nonce, 'lucky');
                 const multiplier = provablyFair.pickMultiplier(prepared.oddsTable.odds, roll);
                 const win = prepared.price * multiplier;
                 if (win > localPool) {
-                    // ✅ نادر جداً (ensureReserve أعلاه يتحقق من "أسوأ احتمال" قبل كل وحدة) — لو
-                    // حدث فعلاً فهو تضارب حقيقي مع كتابة أخرى على نفس الصندوق؛ إعادة محاولة
-                    // المعاملة كاملة ببيانات طازجة (راجع moneyTransaction.isTransientTxnError)
+                    // ✅ نادر جداً (checkUnitReserveSufficient أعلاه يتحقق من "أسوأ احتمال" قبل كل
+                    // وحدة) — لو حدث فعلاً فهو تضارب حقيقي مع كتابة أخرى على نفس الصندوق؛ إعادة
+                    // محاولة المعاملة كاملة ببيانات طازجة (راجع moneyTransaction.isTransientTxnError)
                     // أسلم من رفض الوحدة بصمت هنا، لذا retryable:true بدل break عادي
                     throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً — إعادة محاولة بيانات طازجة'), { code: 'LUCKY_POOL_RACE', retryable: true });
                 }
 
                 bonus -= fromBonus; lucky -= fromLucky; paid -= fromPaid;
-                // 🐛 إصلاح: ربح الوحدة يُضاف لرصيد coins_lucky المحلي فوراً — وإلا تُحسَب وحدة
-                // لاحقة بنفس الدفعة بمحفظة لا تعكس ربح وحدة سابقة لم تُكتَب للقاعدة بعد (كان
-                // السلوك القديم يقرأ المحفظة حيّة من القاعدة لكل وحدة فيرى الربح تلقائياً؛
-                // المحاكاة بالذاكرة هنا يجب أن تُحدِّث نفس الأثر صراحة)
                 lucky += win;
                 localPool -= win;
                 nonce += 1;
@@ -1655,34 +1682,35 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 const hostFromBonus = Math.round(fromBonus * prepared.oddsTable.hostPct);
                 const hostFromCash = Math.round((fromLucky + fromPaid) * prepared.oddsTable.hostPct);
                 if (prepared.linked) {
+                    hostBeansP += hostFromBonus + hostFromCash;
                     totalHostBeansP += hostFromBonus + hostFromCash;
                 } else {
+                    hostBeansW += hostFromCash;
+                    hostBeansP += hostFromBonus;
                     totalHostBeansW += hostFromCash;
                     totalHostBeansP += hostFromBonus;
                 }
                 if (prepared.roomOwnerId) {
-                    totalRoomBeansW += Math.round((fromLucky + fromPaid) * prepared.oddsTable.roomPct);
-                    totalRoomBeansP += Math.round(fromBonus * prepared.oddsTable.roomPct);
+                    const roomW = Math.round((fromLucky + fromPaid) * prepared.oddsTable.roomPct);
+                    const roomP = Math.round(fromBonus * prepared.oddsTable.roomPct);
+                    roomBeansW += roomW; roomBeansP += roomP;
+                    totalRoomBeansW += roomW; totalRoomBeansP += roomP;
                 }
 
                 logs.push({
                     sender: senderId, receiver: prepared.receiverId, gift: prepared.gift._id, tier: prepared.tier, price: prepared.price,
                     drawnMultiplier: multiplier, paidMultiplier: multiplier, winAmount: win, room: prepared.cleanRoomId || null,
-                    tableVersion: prepared.oddsTable.version, serverSeedHash: seed.serverSeedHash, clientSeed: seed.clientSeed,
+                    tableVersion: prepared.oddsTable.version, serverSeedHash: seedState.serverSeedHash, clientSeed: seedState.clientSeed,
                     nonce, roll, batchId: comboId
                 });
                 results.push({ multiplier, winAmount: win, downgraded: false });
                 processedQty++;
             }
             timings.drawsMs = Date.now() - t;
-            void reserveInsufficientAtUnit; // مُستخدَم فقط لتوضيح نيّة الفرع أعلاه عند القراءة
 
-            // ✅ عدد الكتابات أدناه ثابت بصرف النظر عن qty — لا كتابة واحدة داخل الحلقة أعلاه
+            // ✅ عدد الكتابات أدناه ثابت بصرف النظر عن qty — لا كتابة واحدة داخل الحلقة أعلاه.
+            // nonce الآن محجوز سلفاً بـreserveNonceRange أعلاه (بلا كتابة منفصلة هنا)
             if (processedQty > 0) {
-                t = Date.now();
-                await LuckySeed.updateOne({ user: senderId }, { $inc: { nonce: processedQty } }, { session });
-                timings.nonceWriteMs = Date.now() - t;
-
                 if (totalWin > 0) {
                     t = Date.now();
                     const poolUpdate = await LuckyGiftPool.findOneAndUpdate(
@@ -1702,29 +1730,38 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 
                 t = Date.now();
                 const entries = [];
-                if (totalFromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -totalFromBonus, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-bonus` });
-                if (totalFromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -totalFromPaid, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-paid` });
+                if (totalFromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -totalFromBonus, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-bonus`, balanceAfter: bonus });
+                if (totalFromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -totalFromPaid, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-paid`, balanceAfter: paid });
                 // ✅ خصم coins_lucky (fromLucky) وربح coins_lucky (win) على نفس المحفظة — صافٍ واحد
                 // بدل عمليتين منفصلتين، ما دام قيد دفتر الأستاذ الواحد يكفي لوصف الأثر الصافي
                 const netLucky = totalWin - totalFromLucky;
-                if (netLucky !== 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: netLucky, type: netLucky >= 0 ? 'lucky_win' : 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:lucky-net` });
-                if (totalHostBeansW > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_w', delta: totalHostBeansW, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-w` });
-                if (totalHostBeansP > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_p', delta: totalHostBeansP, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-p`, meta: prepared.linked ? { linked: true } : undefined });
-                if (totalRoomBeansW > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_w', delta: totalRoomBeansW, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-w` });
-                if (totalRoomBeansP > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_p', delta: totalRoomBeansP, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-p` });
-                if (entries.length > 0) await walletService.post(entries, session);
+                if (netLucky !== 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: netLucky, type: netLucky >= 0 ? 'lucky_win' : 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:lucky-net`, balanceAfter: lucky });
+                if (totalHostBeansW > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_w', delta: totalHostBeansW, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-w`, balanceAfter: hostBeansW });
+                if (totalHostBeansP > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_p', delta: totalHostBeansP, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-p`, meta: prepared.linked ? { linked: true } : undefined, balanceAfter: hostBeansP });
+                if (totalRoomBeansW > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_w', delta: totalRoomBeansW, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-w`, balanceAfter: roomBeansW });
+                if (totalRoomBeansP > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_p', delta: totalRoomBeansP, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-p`, balanceAfter: roomBeansP });
+                // 🛡️ perf/lucky-roundtrips: postBulk بدل post — bulkWrite واحد على User +
+                // insertMany واحد على LedgerEntry بصرف النظر عن عدد القيود (راجع walletService.js)
+                if (entries.length > 0) await walletService.postBulk(entries, session);
                 timings.walletWriteMs = Date.now() - t;
 
-                if (spendDoc) {
+                if (day) {
                     t = Date.now();
-                    await LuckyDailySpend.findOneAndUpdate({ user: senderId, day }, { $inc: { spentCoins: processedQty * prepared.price } }, { session });
+                    await LuckyDailySpend.findOneAndUpdate(
+                        { user: senderId, day },
+                        { $setOnInsert: { user: senderId, day }, $inc: { spentCoins: processedQty * prepared.price } },
+                        { upsert: true, session }
+                    );
                     timings.spendWriteMs = Date.now() - t;
                 }
             }
 
+            // ✅ perf/lucky-roundtrips: balanceAfter يُحسَب بالذاكرة (bonus+paid+lucky معروفة
+            // تماماً من القراءة الأولية + كل دلتا الحلقة) — بلا أي قراءة عودة من القاعدة، بعكس
+            // User.findById السابقة هنا تحديداً
             t = Date.now();
-            updatedSender = await User.findById(senderId).select('coins balance').session(session);
-            claim.balanceAfter = updatedSender.coins;
+            updatedSenderCoins = bonus + paid + lucky;
+            claim.balanceAfter = updatedSenderCoins;
             claim.resultPayload = { processedQty, qtyRequested, results, stopReason };
             await claim.save({ session });
             timings.claimSaveMs = Date.now() - t;
@@ -1749,10 +1786,9 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
         throw txError;
     }
 
-    prepared.sender.coins = updatedSender.coins;
-    prepared.sender.balance = updatedSender.balance;
+    prepared.sender.coins = updatedSenderCoins;
     return {
-        duplicate: false, lucky: true, balanceAfter: updatedSender.coins,
+        duplicate: false, lucky: true, balanceAfter: updatedSenderCoins,
         processedQty, qtyRequested, results, stopReason, prepared
     };
 }
