@@ -1513,9 +1513,23 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
         throw Object.assign(new Error('لا يمكنك إرسال هدية لنفسك'), { code: 'NO_RECIPIENTS' });
     }
 
-    const [sender, receiver] = await Promise.all([
+    const tier = gift.lucky.tier;
+    const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
+    const { getActiveTable } = require('../utils/luckyOddsSeed');
+    // 🛡️ perf/lucky-roundtrips: جدول الاحتمالات يتغيّر فقط بإصدار إداري جديد — ذاكرة مؤقتة
+    // 🛡️ perf/lucky-e2e: القراءات الخمس أدناه مستقلة تماماً عن بعضها (لا نتيجة منها تعتمد على
+    // أخرى — الغرفة بـroomId فقط، الارتباط بـsenderId/receiverId فقط، لا على بيانات المُرسِل/
+    // المستلم المُحمَّلة). كانت تُنفَّذ بالتتابع (Promise.all للمرسل/المستلم، ثم انتظار منفصل
+    // للغرفة، ثم انتظار منفصل لحالة الارتباط) — 3-4 round trips متتالية بدل واحد فعلياً.
+    // getCachedLinked تُخزِّن النتيجة مؤقتاً بنفس فلسفة الهدية/جدول الاحتمالات: "غير مرتبطين" هي
+    // الحالة الوحيدة القابلة للتغيّر لاحقاً (أبداً العكس)، فمهلة قصيرة كافية ومأمونة
+    const { getCachedOddsTable, getCachedLinked } = require('../utils/luckySendCache');
+    const [sender, receiver, oddsTable, room, linked] = await Promise.all([
         User.findById(senderId).select('username profileImage socketId birthDate blockedUsers coins balance luckyGiftDailyLimit'),
-        User.findById(receiverId).select('username profileImage socketId blockedUsers isBot')
+        User.findById(receiverId).select('username profileImage socketId blockedUsers isBot'),
+        getCachedOddsTable(tier, 'base', getActiveTable),
+        cleanRoomId ? VoiceRoom.findById(cleanRoomId).select('host') : Promise.resolve(null),
+        getCachedLinked(senderId, receiverId, linkageService.areLinked)
     ]);
     if (!sender) throw Object.assign(new Error('يرجى تسجيل الدخول من جديد'), { code: 'NO_SENDER' });
     if (!receiver) throw Object.assign(new Error('المستخدم غير موجود'), { code: 'NO_RECIPIENTS' });
@@ -1532,17 +1546,9 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     if (senderBlocked.includes(receiverId) || receiverBlocked.includes(senderId.toString())) {
         throw Object.assign(new Error('لا يمكنك إرسال هدية لهذا المستخدم'), { code: 'NO_RECIPIENTS' });
     }
-
-    const tier = gift.lucky.tier;
-    const { getActiveTable } = require('../utils/luckyOddsSeed');
-    // 🛡️ perf/lucky-roundtrips: جدول الاحتمالات يتغيّر فقط بإصدار إداري جديد — ذاكرة مؤقتة
-    const { getCachedOddsTable } = require('../utils/luckySendCache');
-    const oddsTable = await getCachedOddsTable(tier, 'base', getActiveTable);
     if (!oddsTable) throw Object.assign(new Error('إعدادات فئة الحظ غير متاحة'), { code: 'NO_GIFT' });
 
     const price = gift.discountedPrice || gift.price;
-    const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
-    const room = cleanRoomId ? await VoiceRoom.findById(cleanRoomId).select('host') : null;
     // 🛡️ مراجعة المالك على PR #203 (بند 1): roomOwnerId = null صراحة عندما لا توجد غرفة، أو
     // عندما مالك الغرفة هو المُرسِل أو المستلم نفسه (لا طرف ثالث يستحقّ roomPct) — في الحالتين
     // لا يُدفَع roomPct لأي أحد، فتذهب نسبته كاملة لحصّة المنصّة (platformShareUnit) بدل أن
@@ -1550,7 +1556,6 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
     // roomShareNominalUnit/platformShareUnit)
     const roomOwnerId = (room && room.host && room.host.toString() !== receiverId && room.host.toString() !== senderId.toString())
         ? room.host.toString() : null;
-    const linked = await linkageService.areLinked(senderId, receiverId);
 
     return { sender, receiver, receiverId, tier, oddsTable, price, cleanRoomId, roomOwnerId, linked, gift };
 }
@@ -1605,23 +1610,20 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             let totalPoolShare = 0, totalPlatformShare = 0;
             totalHostShare = 0;
 
-            let t = Date.now();
-            try {
-                const created = await GiftComboTx.create([{ key, sender: senderId, comboId, seq, balanceAfter: 0 }], { session });
-                claim = created[0];
-            } catch (claimError) {
-                if (claimError && claimError.code === 11000) {
-                    throw Object.assign(new Error('duplicate seq'), { code: 'DUPLICATE_SEQ' });
-                }
-                throw claimError;
-            }
-            timings.claimCreateMs = Date.now() - t;
+            // 🛡️ perf/lucky-e2e: GiftComboTx لم يعد يُنشَأ هنا مبكراً ثم يُحدَّث لاحقاً (round trip
+            // إضافي لا داعٍ له — claim.save() أسفل الدالة). الـ_id يُولَّد محلياً بلا أي اتصال
+            // بقاعدة البيانات (ObjectId عميل بحت) ليُستخدَم فوراً كأساس مفاتيح idempotency بالأسفل،
+            // والإدراج الفعلي الوحيد لمستند GiftComboTx يحدث مرّة واحدة لاحقاً وببياناته النهائية
+            // كاملة (balanceAfter/resultPayload) — لا فرق بالحماية: فهرس unique على key لا يزال
+            // يُسقِط المعاملة بالكامل لو تضاربت (لا التزام جزئي ممكن داخل معاملة واحدة بغضّ النظر
+            // عن ترتيب العمليات بداخلها)
+            const claimId = new mongoose.Types.ObjectId();
 
             // 🛡️ perf/lucky-roundtrips: قراءة مُجمَّعة واحدة (aggregate + $lookup) بدل 4 قراءات
             // منفصلة (الصندوق/المرسل/المستلم/عدّاد الإنفاق) — راجع LuckyGiftPool.readBatchState.
             // المسار البارد (null) يعني الصندوق نفسه غير موجود بعد لهذي الفئة — مرة واحدة فعلياً
             // لكل فئة (3 فئات فقط بالتطبيق)، لا لكل مستخدم/إرسال
-            t = Date.now();
+            let t = Date.now();
             let state = await LuckyGiftPool.readBatchState(session, {
                 tier: prepared.tier, senderId: senderObjId, receiverId: receiverObjId, roomOwnerId: roomOwnerObjId, day
             });
@@ -1786,16 +1788,16 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 
                 t = Date.now();
                 const entries = [];
-                if (totalFromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -totalFromBonus, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-bonus`, balanceAfter: bonus });
-                if (totalFromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -totalFromPaid, type: 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:send-paid`, balanceAfter: paid });
+                if (totalFromBonus > 0) entries.push({ user: senderId, wallet: 'coins_bonus', delta: -totalFromBonus, type: 'lucky_send', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:send-bonus`, balanceAfter: bonus });
+                if (totalFromPaid > 0) entries.push({ user: senderId, wallet: 'coins_paid', delta: -totalFromPaid, type: 'lucky_send', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:send-paid`, balanceAfter: paid });
                 // ✅ خصم coins_lucky (fromLucky) وربح coins_lucky (win) على نفس المحفظة — صافٍ واحد
                 // بدل عمليتين منفصلتين، ما دام قيد دفتر الأستاذ الواحد يكفي لوصف الأثر الصافي
                 const netLucky = totalWin - totalFromLucky;
-                if (netLucky !== 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: netLucky, type: netLucky >= 0 ? 'lucky_win' : 'lucky_send', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:lucky-net`, balanceAfter: lucky });
-                if (totalHostBeansW > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_w', delta: totalHostBeansW, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-w`, balanceAfter: hostBeansW });
-                if (totalHostBeansP > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_p', delta: totalHostBeansP, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:host-p`, meta: prepared.linked ? { linked: true } : undefined, balanceAfter: hostBeansP });
-                if (totalRoomBeansW > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_w', delta: totalRoomBeansW, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-w`, balanceAfter: roomBeansW });
-                if (totalRoomBeansP > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_p', delta: totalRoomBeansP, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claim._id, idempotencyKey: `${claim._id}:room-p`, balanceAfter: roomBeansP });
+                if (netLucky !== 0) entries.push({ user: senderId, wallet: 'coins_lucky', delta: netLucky, type: netLucky >= 0 ? 'lucky_win' : 'lucky_send', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:lucky-net`, balanceAfter: lucky });
+                if (totalHostBeansW > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_w', delta: totalHostBeansW, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:host-w`, balanceAfter: hostBeansW });
+                if (totalHostBeansP > 0) entries.push({ user: prepared.receiverId, wallet: 'beans_p', delta: totalHostBeansP, type: 'lucky_host_share', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:host-p`, meta: prepared.linked ? { linked: true } : undefined, balanceAfter: hostBeansP });
+                if (totalRoomBeansW > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_w', delta: totalRoomBeansW, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:room-w`, balanceAfter: roomBeansW });
+                if (totalRoomBeansP > 0) entries.push({ user: prepared.roomOwnerId, wallet: 'beans_p', delta: totalRoomBeansP, type: 'lucky_room_share', refType: 'GiftComboTx', refId: claimId, idempotencyKey: `${claimId}:room-p`, balanceAfter: roomBeansP });
                 // 🛡️ perf/lucky-roundtrips: postBulk بدل post — bulkWrite واحد على User +
                 // insertMany واحد على LedgerEntry بصرف النظر عن عدد القيود (راجع walletService.js)
                 if (entries.length > 0) await walletService.postBulk(entries, session);
@@ -1815,12 +1817,27 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             // ✅ perf/lucky-roundtrips: balanceAfter يُحسَب بالذاكرة (bonus+paid+lucky معروفة
             // تماماً من القراءة الأولية + كل دلتا الحلقة) — بلا أي قراءة عودة من القاعدة، بعكس
             // User.findById السابقة هنا تحديداً
-            t = Date.now();
             updatedSenderCoins = bonus + paid + lucky;
-            claim.balanceAfter = updatedSenderCoins;
-            claim.resultPayload = { processedQty, qtyRequested, results, stopReason };
-            await claim.save({ session });
-            timings.claimSaveMs = Date.now() - t;
+
+            // 🛡️ perf/lucky-e2e: إدراج GiftComboTx الوحيد الآن — ببياناته النهائية كاملة مباشرة
+            // (claimId أعلاه مُولَّد محلياً بلا اتصال)، بدل إنشاء مبكر فارغ ثم حفظ لاحق لنفس
+            // المستند (round trip إضافي بلا داعٍ). فهرس unique على key يبقى يحمي من التكرار
+            // بالضبط كما كان: تضارب هنا يُسقِط المعاملة بالكامل، فلا التزام جزئي ممكن
+            t = Date.now();
+            try {
+                const created = await GiftComboTx.create([{
+                    _id: claimId, key, sender: senderId, comboId, seq,
+                    balanceAfter: updatedSenderCoins,
+                    resultPayload: { processedQty, qtyRequested, results, stopReason }
+                }], { session });
+                claim = created[0];
+            } catch (claimError) {
+                if (claimError && claimError.code === 11000) {
+                    throw Object.assign(new Error('duplicate seq'), { code: 'DUPLICATE_SEQ' });
+                }
+                throw claimError;
+            }
+            timings.claimCreateMs = Date.now() - t;
         }, { batchId: comboId, userId: senderId, units: qtyRequested, timings });
     } catch (e) {
         txError = e;

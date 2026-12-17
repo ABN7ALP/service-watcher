@@ -8,6 +8,7 @@ const TTL_MS = 5000;
 
 const giftCache = new Map(); // giftId -> { value, at }
 const oddsCache = new Map(); // `${tier}:${kind}` -> { value, at }
+const linkedCache = new Map(); // `${sortedA}:${sortedB}` -> { value, at }
 
 function isFresh(entry) {
     return !!entry && (Date.now() - entry.at) < TTL_MS;
@@ -31,6 +32,20 @@ async function getCachedOddsTable(tier, kind, loader) {
     return value;
 }
 
+// 🛡️ perf/lucky-e2e: areLinked() نفسها تكلّف round trip-ين (DeviceSession ثم Withdrawal، كل
+// منهما لكلا الطرفين بتوازٍ) — ذاكرة مؤقتة قصيرة المهلة هنا تُلغيها فعلياً لبقية ضغطات نفس
+// الكومبو (كلها نفس المُرسِل+المستلم خلال نافذة الإرسال المستمر). "غير مرتبطين" هو الحكم الوحيد
+// القابل للتغيّر لاحقاً (جهاز/محفظة سحب مشتركة جديدة) — أبداً العكس — فمهلة قصيرة كافية ومأمونة
+async function getCachedLinked(userIdA, userIdB, loader) {
+    const [a, b] = [String(userIdA), String(userIdB)].sort();
+    const key = `${a}:${b}`;
+    const existing = linkedCache.get(key);
+    if (isFresh(existing)) return existing.value;
+    const value = await loader(userIdA, userIdB);
+    linkedCache.set(key, { value, at: Date.now() });
+    return value;
+}
+
 function invalidateGift(giftId) {
     if (giftId) giftCache.delete(String(giftId));
     else giftCache.clear();
@@ -40,4 +55,4 @@ function invalidateOddsTables() {
     oddsCache.clear();
 }
 
-module.exports = { getCachedGift, getCachedOddsTable, invalidateGift, invalidateOddsTables };
+module.exports = { getCachedGift, getCachedOddsTable, getCachedLinked, invalidateGift, invalidateOddsTables };
