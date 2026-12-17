@@ -623,6 +623,8 @@ exports.saveGift = async (req, res) => {
       gift = new Gift(giftData);
       await gift.save();
     }
+    // 🛡️ perf/lucky-roundtrips: إبطال فوري لذاكرة إرسال هدايا الحظ المؤقتة بعد أي حفظ إداري
+    require('../utils/luckySendCache').invalidateGift(gift._id);
 
     await AdminLog.create({
       admin: admin._id,
@@ -987,6 +989,7 @@ exports.updateLuckyGiftTiers = async (req, res) => {
       tier, kind: tableKind, odds, hostPct: Number(hostPct), roomPct: Number(roomPct), poolPct: Number(poolPct),
       rtpPpm, reason, createdBy: admin._id
     });
+    require('../utils/luckySendCache').invalidateOddsTables();
 
     await AdminLog.logAction({
       admin: admin._id, action: 'create_lucky_odds_version',
@@ -1471,6 +1474,7 @@ exports.deleteGift = async (req, res) => {
 
     const gift = await Gift.findByIdAndDelete(giftId);
     if (!gift) return res.status(404).json({ success: false, message: 'الهدية غير موجودة' });
+    require('../utils/luckySendCache').invalidateGift(giftId);
 
     await AdminLog.logAction({
       admin: admin._id, action: 'delete_gift', details: { giftName: gift.name }, ipAddress: req.ip

@@ -48,6 +48,30 @@ luckySeedSchema.statics.consumeNonce = async function (userId, session) {
     return { serverSeed: doc.serverSeed, serverSeedHash: doc.serverSeedHash, clientSeed: doc.clientSeed, nonce: doc.nonce };
 };
 
+// 🛡️ perf/lucky-roundtrips: يدمج "قراءة البذرة" و"حجز نطاق nonce للدفعة كاملة" بنداء واحد —
+// بدل getOrCreate (قراءة) ثم updateOne منفصل لاحقاً ($inc بعدد الوحدات المُعالَجة فعلياً). يحجز
+// هنا count=qtyRequested مقدَّماً (أعلى حد ممكن، لا processedQty الفعلي — غير معروف بعد) فنونصات
+// محجوزة لم تُستهلَك فعلياً (توقّف مبكر برصيد/احتياطي) تُترَك بلا استخدام بلا أي ضرر: مساحة
+// nonce ضخمة، والشرط الوحيد (لا تكرار لنفس nonce لنفس المستخدم) يبقى محفوظاً دوماً
+luckySeedSchema.statics.reserveNonceRange = async function (userId, count, session) {
+    const serverSeed = generateServerSeed();
+    const doc = await this.findOneAndUpdate(
+        { user: userId },
+        {
+            $setOnInsert: { user: userId, serverSeed, serverSeedHash: hashServerSeed(serverSeed), clientSeed: randomClientSeed() },
+            $inc: { nonce: count }
+        },
+        { upsert: true, new: false, setDefaultsOnInsert: true, session }
+    );
+    // ✅ upsert أنشأ مستنداً جديداً (أول دفعة حظ لهذا المستخدم تاريخياً) — new:false يُعيد null
+    // عندئذٍ فقط؛ قراءة إضافية مرة واحدة هنا (مسار نادر لمرة واحدة فعلياً لكل مستخدم، لا الحار)
+    if (!doc) {
+        const created = await this.findOne({ user: userId }).session(session);
+        return { serverSeed: created.serverSeed, serverSeedHash: created.serverSeedHash, clientSeed: created.clientSeed, startNonce: 0 };
+    }
+    return { serverSeed: doc.serverSeed, serverSeedHash: doc.serverSeedHash, clientSeed: doc.clientSeed, startNonce: doc.nonce };
+};
+
 luckySeedSchema.statics.rotate = async function (userId, newClientSeed) {
     const current = await this.getOrCreate(userId);
     const serverSeed = generateServerSeed();

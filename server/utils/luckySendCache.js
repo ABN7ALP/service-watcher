@@ -1,0 +1,43 @@
+// ملف: luckySendCache.js
+// 🛡️ perf/lucky-roundtrips: يُلغي قراءة Gift وجدول احتمالات هدايا الحظ (LuckyOddsVersion) من
+// القاعدة في كل إرسال — كلاهما يتغيّر فقط عند حفظ إداري، لا في المسار الحار. ذاكرة تخزين مؤقت
+// بعملية واحدة (in-process) بمهلة قصيرة (TTL_MS) كحدّ أقصى للتقادم + إبطال صريح فوري عند أي حفظ
+// إداري معروف (gift/odds — راجع adminController.js). ⚠️ لا يُزامَن عبر عدّة نسخ خادم منفصلة
+// (Railway قد يشغّل أكثر من نسخة) — نسخة أخرى تُبطِل تلقائياً خلال TTL_MS على الأكثر فقط، لا فوراً
+const TTL_MS = 5000;
+
+const giftCache = new Map(); // giftId -> { value, at }
+const oddsCache = new Map(); // `${tier}:${kind}` -> { value, at }
+
+function isFresh(entry) {
+    return !!entry && (Date.now() - entry.at) < TTL_MS;
+}
+
+async function getCachedGift(giftId, loader) {
+    const key = String(giftId);
+    const existing = giftCache.get(key);
+    if (isFresh(existing)) return existing.value;
+    const value = await loader(giftId);
+    giftCache.set(key, { value, at: Date.now() });
+    return value;
+}
+
+async function getCachedOddsTable(tier, kind, loader) {
+    const key = `${tier}:${kind}`;
+    const existing = oddsCache.get(key);
+    if (isFresh(existing)) return existing.value;
+    const value = await loader(tier, kind);
+    oddsCache.set(key, { value, at: Date.now() });
+    return value;
+}
+
+function invalidateGift(giftId) {
+    if (giftId) giftCache.delete(String(giftId));
+    else giftCache.clear();
+}
+
+function invalidateOddsTables() {
+    oddsCache.clear();
+}
+
+module.exports = { getCachedGift, getCachedOddsTable, invalidateGift, invalidateOddsTables };
