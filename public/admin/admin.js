@@ -1376,6 +1376,7 @@ class AdminDashboard {
                     <div class="form-group"><label>حصة الغرفة % (roomPct)</label><input type="number" class="form-control" data-room-pct value="${((table?.roomPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
                     <div class="form-group"><label>حصة الصندوق % (poolPct)</label><input type="number" class="form-control" data-pool-pct value="${((table?.poolPct || 0) * 100).toFixed(3)}" step="any" min="0"></div>
                 </div>
+                <div style="margin:6px 0 10px;font-size:12px;color:#9ca3af;">ملاحظة: حصة الغرفة (roomPct) تُدفَع فعلياً فقط لو كانت الهدية داخل غرفة مملوكة لطرف ثالث (لا المُرسِل ولا المستلِم). لو أُرسلت الهدية بلا غرفة، أو بغرفة يملكها المُرسِل أو المستلِم نفسه، فحصّة الغرفة الاسمية لا تُدفَع لأحد — تذهب كاملة لإيراد المنصّة بدل أن "تضيع" بلا أي قيد.</div>
                 <div class="form-group"><label>سبب الحفظ (إلزامي، يُسجَّل بالنسخة)</label><input type="text" class="form-control" data-save-reason placeholder="مثال: تخفيض RTP لرمضان"></div>
                 <div data-lucky-summary style="margin:10px 0;font-weight:bold;"></div>
                 <div style="margin-bottom:10px;"><button type="button" class="btn btn-primary btn-sm" data-save-lucky-tier="${tierKey}"><i class="fas fa-save"></i> حفظ كنسخة جديدة</button></div>
