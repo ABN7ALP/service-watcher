@@ -1419,8 +1419,12 @@ async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, 
     // (تحتاجهما prepareLuckyComboSend لحساب السعر وrunLuckyComboSideEffects للبث) كانت
     // undefined دوماً، فكل وحدة تفشل فوراً بـ"amount يجب أن يكون عدداً صحيحاً موجباً"
     // 🛡️ perf/lucky-roundtrips: Gift لا يتغيّر إلا بحفظ إداري — ذاكرة مؤقتة بدل قراءة لكل إرسال
+    // 🐛 إصلاح (تدقيق هدايا الحظ، بند 3): كان select يقتصر على lucky/isActive/price/discountedPrice/name
+    // فقط — imageUrl/videoUrl/category/seatEffect (التي يحتاجها بثّ emitGiftSent لعرض صورة/فيديو
+    // الهدية الحقيقية بالغرفة) كانت undefined دوماً، فكل هدية حظ تصل للعميل بصورة فارغة وتسقط
+    // لرمز 🎁 عام، وتفوّت مسار الفيديو كامل الشاشة تماماً مهما أعدّ الإداري لها
     const { getCachedGift } = require('../utils/luckySendCache');
-    const earlyGift = await getCachedGift(giftId, (id) => Gift.findById(id).select('lucky isActive price discountedPrice name'));
+    const earlyGift = await getCachedGift(giftId, (id) => Gift.findById(id).select('lucky isActive price discountedPrice name imageUrl videoUrl category seatEffect videoAlpha videoScale'));
     if (earlyGift && earlyGift.isActive && earlyGift.lucky && earlyGift.lucky.tier) {
         return settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift: earlyGift, taps, recipientIds, roomId });
     }
@@ -1556,17 +1560,17 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
 async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, recipientIds, roomId }) {
     const GiftComboTx = require('../models/GiftComboTx');
     const LuckyGiftPool = require('../models/LuckyGiftPool');
+    const LuckyPlatformLedger = require('../models/LuckyPlatformLedger');
     const LuckySeed = require('../models/LuckySeed');
     const LuckyGiftLog = require('../models/LuckyGiftLog');
     const LuckyDailySpend = require('../models/LuckyDailySpend');
+    const AdminLog = require('../models/AdminLog');
     const provablyFair = require('../utils/provablyFair');
-    const { checkUnitReserveSufficient, handleReserveInsufficiency } = require('../utils/luckyReserve');
 
     // 🛡️ قراءات بحتة قبل أي معاملة — نفس فلسفة prepareGiftComboSend العادية بالضبط
     const prepared = await prepareLuckyComboSend({ senderId, gift, recipientIds, roomId });
 
     const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
-    const maxMultiplier = Math.max(...prepared.oddsTable.odds.map(o => o.multiplier));
     const dailyLimit = prepared.sender.luckyGiftDailyLimit;
     // ✅ perf/lucky-roundtrips: day فقط لو حدٌّ فعلي مضبوط — بلا ذلك، عدّاد الإنفاق لا يُلمَس إطلاقاً
     const day = (dailyLimit && dailyLimit > 0) ? LuckyDailySpend.todayKey() : null;
@@ -1575,7 +1579,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
     const receiverObjId = new mongoose.Types.ObjectId(prepared.receiverId);
     const roomOwnerObjId = prepared.roomOwnerId ? new mongoose.Types.ObjectId(prepared.roomOwnerId) : null;
 
-    let claim, txError, updatedSenderCoins, processedQty, results, stopReason;
+    let claim, txError, updatedSenderCoins, processedQty, results, stopReason, totalHostShare, totalHostBeansW, totalHostBeansP;
     const timings = {};
     try {
         await runMoneyTransaction(async (session) => {
@@ -1587,7 +1591,14 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             stopReason = null;
             const logs = [];
             let totalFromBonus = 0, totalFromLucky = 0, totalFromPaid = 0, totalWin = 0;
-            let totalHostBeansW = 0, totalHostBeansP = 0, totalRoomBeansW = 0, totalRoomBeansP = 0;
+            let totalRoomBeansW = 0, totalRoomBeansP = 0;
+            totalHostBeansW = 0; totalHostBeansP = 0;
+            // 🛡️ fix/lucky-core (بند 1 — تدقيق هدايا الحظ): كانت حصّة الصندوق (poolPct) نظرية
+            // فقط — لا شيء يُموِّل poolBalance من الإرسال فعلياً — وحصّة المنصّة (الباقي) لا تُسجَّل
+            // بأي مكان. totalHostShare = مجموع ما قُيِّد فعلاً للمضيف (bonus+cash معاً)، يُستخدَم
+            // لاحقاً بالأثر الجانبي بدل "السعر الكامل" لعدّادات المقعد/⚡ الغرفة/PK (بند 4)
+            let totalPoolShare = 0, totalPlatformShare = 0;
+            totalHostShare = 0;
 
             let t = Date.now();
             try {
@@ -1638,7 +1649,6 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 
             // ✅ كل ما يلي بالذاكرة فقط — بلا أي استعلام قاعدة بيانات داخل الحلقة
             t = Date.now();
-            let localPool = state.pool.poolBalance;
             let bonus = (state.sender && state.sender.walletCoinsBonus) || 0;
             let lucky = (state.sender && state.sender.walletCoinsLucky) || 0;
             let paid = (state.sender && state.sender.walletCoinsPaid) || 0;
@@ -1650,11 +1660,11 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             let roomBeansP = (state.roomOwner && state.roomOwner.walletBeansP) || 0;
             let nonce = seedState.startNonce;
 
+            // 🛡️ fix/lucky-core (بند 1): لا توقّف للمستخدم لأي سبب متعلّق بالصندوق بعد الآن —
+            // الاحتياطي يُموَّل من حصّة poolPct بكل وحدة + تغطية تلقائية من دفتر أستاذ المنصّة عند
+            // التسوية بعد الحلقة (راجع كتلة ضبط الصندوق أسفل). السبب الوحيد المتبقي للتوقّف
+            // منتصف الدفعة هو نفاد رصيد المستخدم الحقيقي (INSUFFICIENT_FUNDS)
             for (let i = 0; i < qtyRequested; i++) {
-                if (!checkUnitReserveSufficient({ poolBalance: localPool, maxMultiplier, price: prepared.price })) {
-                    stopReason = 'RESERVE_TOO_LOW';
-                    break;
-                }
                 if (bonus + lucky + paid < prepared.price) { stopReason = 'INSUFFICIENT_FUNDS'; break; }
 
                 const fromBonus = Math.min(bonus, prepared.price);
@@ -1664,42 +1674,50 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 const roll = provablyFair.rollPpm(seedState.serverSeed, seedState.clientSeed, nonce, 'lucky');
                 const multiplier = provablyFair.pickMultiplier(prepared.oddsTable.odds, roll);
                 const win = prepared.price * multiplier;
-                if (win > localPool) {
-                    // ✅ نادر جداً (checkUnitReserveSufficient أعلاه يتحقق من "أسوأ احتمال" قبل كل
-                    // وحدة) — لو حدث فعلاً فهو تضارب حقيقي مع كتابة أخرى على نفس الصندوق؛ إعادة
-                    // محاولة المعاملة كاملة ببيانات طازجة (راجع moneyTransaction.isTransientTxnError)
-                    // أسلم من رفض الوحدة بصمت هنا، لذا retryable:true بدل break عادي
-                    throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً — إعادة محاولة بيانات طازجة'), { code: 'LUCKY_POOL_RACE', retryable: true });
-                }
 
                 bonus -= fromBonus; lucky -= fromLucky; paid -= fromPaid;
                 lucky += win;
-                localPool -= win;
                 nonce += 1;
 
                 totalFromBonus += fromBonus; totalFromLucky += fromLucky; totalFromPaid += fromPaid; totalWin += win;
 
                 const hostFromBonus = Math.round(fromBonus * prepared.oddsTable.hostPct);
                 const hostFromCash = Math.round((fromLucky + fromPaid) * prepared.oddsTable.hostPct);
+                const hostShareUnit = hostFromBonus + hostFromCash;
+                totalHostShare += hostShareUnit;
                 if (prepared.linked) {
-                    hostBeansP += hostFromBonus + hostFromCash;
-                    totalHostBeansP += hostFromBonus + hostFromCash;
+                    hostBeansP += hostShareUnit;
+                    totalHostBeansP += hostShareUnit;
                 } else {
                     hostBeansW += hostFromCash;
                     hostBeansP += hostFromBonus;
                     totalHostBeansW += hostFromCash;
                     totalHostBeansP += hostFromBonus;
                 }
+                // ✅ حصّة الغرفة الاسمية (roomPct) تُدفَع فعلياً فقط لو هناك مالك غرفة طرف ثالث؛
+                // بخلاف ذلك (لا غرفة/المُرسِل أو المستلم هو المالك) لا أحد يستحقّها فتذهب لإيراد
+                // المنصّة بدل أن تضيع بلا أي قيد (كانت تضيع فعلياً قبل هذا الإصلاح)
+                const roomShareNominalUnit = Math.round(prepared.price * prepared.oddsTable.roomPct);
+                let paidRoomShareUnit = 0;
                 if (prepared.roomOwnerId) {
                     const roomW = Math.round((fromLucky + fromPaid) * prepared.oddsTable.roomPct);
                     const roomP = Math.round(fromBonus * prepared.oddsTable.roomPct);
                     roomBeansW += roomW; roomBeansP += roomP;
                     totalRoomBeansW += roomW; totalRoomBeansP += roomP;
+                    paidRoomShareUnit = roomW + roomP;
                 }
+                // ✅ حصّة الصندوق تُموَّل فعلياً الآن من كل وحدة مُرسَلة (poolPct) — لا نسبة نظرية
+                // فقط كما كانت؛ حصّة المنصّة = الباقي بالضبط (لا تسرّب/فائض تقريب — راجع distributeExact
+                // لنفس الفلسفة بمكان آخر بالملف)
+                const poolShareUnit = Math.round(prepared.price * prepared.oddsTable.poolPct);
+                const platformShareUnit = prepared.price - hostShareUnit - poolShareUnit - paidRoomShareUnit;
+                totalPoolShare += poolShareUnit;
+                totalPlatformShare += platformShareUnit;
 
                 logs.push({
                     sender: senderId, receiver: prepared.receiverId, gift: prepared.gift._id, tier: prepared.tier, price: prepared.price,
                     drawnMultiplier: multiplier, paidMultiplier: multiplier, winAmount: win, room: prepared.cleanRoomId || null,
+                    hostShare: hostShareUnit, platformShare: platformShareUnit,
                     tableVersion: prepared.oddsTable.version, serverSeedHash: seedState.serverSeedHash, clientSeed: seedState.clientSeed,
                     nonce, roll, batchId: comboId
                 });
@@ -1711,17 +1729,47 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             // ✅ عدد الكتابات أدناه ثابت بصرف النظر عن qty — لا كتابة واحدة داخل الحلقة أعلاه.
             // nonce الآن محجوز سلفاً بـreserveNonceRange أعلاه (بلا كتابة منفصلة هنا)
             if (processedQty > 0) {
-                if (totalWin > 0) {
+                const netPoolDelta = totalPoolShare - totalWin;
+                if (netPoolDelta !== 0) {
+                    // 🛡️ fix/lucky-core (بند 1): تحديث شرطي واحد أولاً — ينجح دوماً لو الصندوق
+                    // يغطي صافي الدفعة (شامل حالة الربح الموجب حيث netPoolDelta قد يكون موجباً
+                    // أصلاً). لو فشل (صافي سالب أكبر من الرصيد الحالي)، نسحب الفرق من دفتر أستاذ
+                    // المنصّة (داخل نفس المعاملة الذرّية) بدل رفض المستخدم أو إجهاض الدفعة — الفوز
+                    // يُدفَع كاملاً دوماً. لو حتى رصيد المنصّة غير كافٍ بعد (فئة جديدة لم تُراكِم
+                    // إيرادات كافية)، يُسجَّل العجز المتبقّي كتنبيه إداري حرج والصندوق يُستقَر عند صفر
+                    // بالضبط (لا يُسمح له بالسالب) — العجز دَين على المنصّة يُسوَّى بشحن يدوي لاحقاً
                     t = Date.now();
-                    const poolUpdate = await LuckyGiftPool.findOneAndUpdate(
-                        { tier: prepared.tier, poolBalance: { $gte: totalWin } },
-                        { $inc: { poolBalance: -totalWin } },
+                    let poolUpdate = await LuckyGiftPool.findOneAndUpdate(
+                        { tier: prepared.tier, poolBalance: { $gte: Math.max(0, -netPoolDelta) } },
+                        { $inc: { poolBalance: netPoolDelta } },
                         { session }
                     );
                     if (!poolUpdate) {
-                        throw Object.assign(new Error('صندوق الجوائز غير كافٍ حالياً — إعادة محاولة بيانات طازجة'), { code: 'LUCKY_POOL_RACE', retryable: true });
+                        const freshPool = await LuckyGiftPool.getOrCreate(prepared.tier, session);
+                        const shortfall = Math.max(0, -netPoolDelta - freshPool.poolBalance);
+                        const borrowed = await LuckyPlatformLedger.pullAvailable(prepared.tier, shortfall, session);
+                        const stillShort = shortfall - borrowed;
+                        if (stillShort > 0) {
+                            try {
+                                await AdminLog.logAction({
+                                    admin: null, action: 'lucky_pool_deficit',
+                                    details: { tier: prepared.tier, amount: stillShort, batchId: comboId },
+                                    severity: 'critical'
+                                });
+                            } catch (alertError) {
+                                console.error('[LUCKY POOL] فشل تنبيه عجز الصندوق:', alertError);
+                            }
+                        }
+                        poolUpdate = await LuckyGiftPool.findOneAndUpdate(
+                            { tier: prepared.tier },
+                            { $inc: { poolBalance: netPoolDelta + borrowed + stillShort } },
+                            { session }
+                        );
                     }
                     timings.poolWriteMs = Date.now() - t;
+                }
+                if (totalPlatformShare > 0) {
+                    await LuckyPlatformLedger.credit(prepared.tier, totalPlatformShare, session);
                 }
 
                 t = Date.now();
@@ -1765,13 +1813,6 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             claim.resultPayload = { processedQty, qtyRequested, results, stopReason };
             await claim.save({ session });
             timings.claimSaveMs = Date.now() - t;
-
-            // ✅ الإيقاف/التحذير الإداري عند احتياطي غير كافٍ — مرة واحدة فقط لكل دفعة (لا لكل
-            // وحدة)، بعد نجاح الوحدات الجزئية إن وُجدت، كي لا يُسقِط هذا الأثر الجانبي ما نجح فعلاً
-            if (stopReason === 'RESERVE_TOO_LOW') {
-                const outcome = await handleReserveInsufficiency({ tier: prepared.tier, oddsTable: prepared.oddsTable, poolBalance: localPool, price: prepared.price, session });
-                void outcome; // النص المُرجَع للعميل يبقى الكود الثابت RESERVE_TOO_LOW (راجع stopReason)
-            }
         }, { batchId: comboId, userId: senderId, units: qtyRequested, timings });
     } catch (e) {
         txError = e;
@@ -1789,50 +1830,82 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
     prepared.sender.coins = updatedSenderCoins;
     return {
         duplicate: false, lucky: true, balanceAfter: updatedSenderCoins,
-        processedQty, qtyRequested, results, stopReason, prepared
+        processedQty, qtyRequested, results, stopReason, prepared, totalHostShare, totalHostBeansW, totalHostBeansP
     };
 }
 
 // ✅ أثر جانبي best-effort بعد التزام دفعة حظ — بثّ الرصيد للمرسل + إعلان الغرفة/الجمهور لكل
 // وحدة مؤهّلة (×10 فصاعداً) بنفس تدرّج sendLuckyGift الفردي بالضبط، وحدة بوحدة بترتيب حدوثها
-// الحقيقي. بلا خبرة/نقاط نادي معجبين (مسار هدايا الحظ مستقل عن تلك الأنظمة بتصميمه الأصلي)
-async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results, comboId }) {
+// الحقيقي. يُستدعى مرة واحدة فقط لكل batchId حقيقي (comboId) — settleGiftComboClaim يُرجع
+// نتيجة مخزَّنة بلا استدعاء هذي الدالة أصلاً عند أي إعادة محاولة بنفس المفتاح (راجع DUPLICATE_SEQ
+// بالأعلى)، فـaddGiftExperience/awardFanPoints أدناه آمنتان من الازدواج "بحكم البنية" بلا أي
+// حاجة لجدول idempotency إضافي (طلب صريح بند 4: "idempotent by batchId")
+async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results, comboId, totalHostShare, totalHostBeansW, totalHostBeansP }) {
     const { sender, receiver, receiverId, gift, tier, cleanRoomId, price } = prepared;
     if (sender.socketId && io) {
         io.to(sender.socketId).emit('balanceUpdate', { newBalance: sender.balance, newCoins: balanceAfter });
     }
-    // 🛡️ طلب صريح (المالك — نقطة 5): هدايا الحظ تُحتسَب بالمقاعد/⚡ الغرفة/PK بنفس وزن هدية
-    // عادية بسعرها (totalCost = سعر الوحدة × عدد الوحدات المُعالَجة فعلياً فقط — لا qtyRequested،
-    // فلا يُحتسَب أكثر مما خُصم فعلياً) — كانت مُستثناة بالكامل من كل هذا سابقاً رغم أنها خصم
-    // حقيقي بنفس المعاملة الذرّية. أفضل مجهود (try/catch منفصل لكل أثر) كبقية الآثار الجانبية —
-    // لا يُسقِط شيء وصل العميل أصلاً بنجاح
-    if (cleanRoomId && results.length > 0) {
-        const totalCost = price * results.length;
+    const totalCost = price * results.length; // ✅ السعر الكامل المُنفَق فعلياً هذي الدفعة (processedQty فقط، لا qtyRequested)
+    // 🛡️ تدقيق هدايا الحظ (بند 4 — طلب صريح المالك): عدّادات المقعد/⚡ الغرفة/PK/تحدّي المقعد
+    // تعكس الآن ما يستحقّه المضيف فعلاً (price×hostPct، نفس الفول المُقيَّدة لمحفظته) لا السعر
+    // الكامل كما كانت (ذاك كان يجعل رقم المقعد لا يطابق صفحة الاستبدال الحقيقية إطلاقاً — تدقيق
+    // بند B). خبرة المُرسِل ونقاط نادي المعجبين تبقيان على السعر الكامل المُنفَق (أسفل)
+    if (cleanRoomId && results.length > 0 && totalHostShare > 0) {
         try {
-            await applyGiftToActiveBattle(io, cleanRoomId, totalCost, sender, results.length, results.length);
+            await applyGiftToActiveBattle(io, cleanRoomId, totalHostShare, sender, results.length, results.length);
         } catch (battleError) {
             console.error('[PK BATTLE] Failed to apply lucky gift score:', battleError);
         }
         try {
-            await applyGiftToRoomSupport(io, cleanRoomId, totalCost, sender);
+            await applyGiftToRoomSupport(io, cleanRoomId, totalHostShare, sender);
         } catch (supportError) {
             console.error('[ROOM LEVEL] Failed to apply lucky gift support points:', supportError);
         }
         try {
-            await applyGiftToActiveSeatChallenge(io, cleanRoomId, receiverId, totalCost, sender);
+            await applyGiftToActiveSeatChallenge(io, cleanRoomId, receiverId, totalHostShare, sender);
         } catch (challengeError) {
             console.error('[SEAT CHALLENGE] Failed to apply lucky gift score:', challengeError);
         }
         if (io) {
-            const total = addRoomSupportTotal(cleanRoomId.toString(), receiverId, totalCost);
+            const total = addRoomSupportTotal(cleanRoomId.toString(), receiverId, totalHostShare);
             emitRoomSupportUpdated(io, cleanRoomId, receiverId, total);
         }
+    }
+    if (cleanRoomId && results.length > 0) {
         // ✅ طلب صريح (بند 2 — تعليق المنسِّق): هدايا الحظ لم تكن تبثّ 'gift:sent' إطلاقاً
         // (كانت فقط تبثّ luckyGift:roomResult لـ×10 فأكثر) — فالشريط الجانبي/الدردشة العادية لم
         // يكونا يريان بقية المشاهدين إرسال هدية حظ بأي عدد كان. نفس القناة المُستخدَمة بالهدايا
         // العادية بالضبط الآن، بنفس comboId (لا "كمية" لهدايا الحظ، العدد الحقيقي = الوحدات
         // المُعالَجة فعلياً وحدها)
         if (io) emitGiftSent(io, { roomId: cleanRoomId, sender, receivers: [receiver], gift, qty: results.length, comboKey: comboId });
+    }
+    // 🛡️ تدقيق هدايا الحظ (بند 4): كانتا مُستثناتين بالكامل من مسار هدايا الحظ — خبرة المُرسِل
+    // ونقاط نادي المعجبين الآن على كامل السعر المُنفَق فعلياً (totalCost)، بعد الالتزام، أفضل مجهود
+    if (totalCost > 0) {
+        try {
+            await addGiftExperience(io, sender._id, totalCost, 'sender');
+        } catch (xpError) {
+            console.error('[LUCKY XP] Failed to grant sender XP:', xpError);
+        }
+        try {
+            await awardFanPoints(io, receiverId, sender._id, totalCost);
+        } catch (fanError) {
+            console.error('[LUCKY FAN CLUB] Failed to award fan points:', fanError);
+        }
+    }
+    // ✅ إحصائية مضيف الأسبوع الحالي: نفس القيود الفعلية (beans_w/beans_p حسب مصدر التمويل)
+    // المُقيَّدة فعلاً لمحفظة المضيف أعلاه — نفس تحويل creditHostWeeklyGiftBeans المُستخدَم بالهدايا
+    // العادية (entries من شكل قيد دفتر الأستاذ، لا السعر الكامل كما كان الوضع قبل هذا الإصلاح)
+    if (totalHostShare > 0) {
+        try {
+            const hostStatEntries = [];
+            const meta = prepared.linked ? { linked: true } : {};
+            if (totalHostBeansW > 0) hostStatEntries.push({ user: receiverId, wallet: 'beans_w', delta: totalHostBeansW, type: 'gift_receive', meta });
+            if (totalHostBeansP > 0) hostStatEntries.push({ user: receiverId, wallet: 'beans_p', delta: totalHostBeansP, type: 'gift_receive', meta });
+            await creditHostWeeklyGiftBeans(hostStatEntries);
+        } catch (poolError) {
+            console.error('[HOST POOL] Failed to credit weekly lucky beans:', poolError);
+        }
     }
     if (!io) return;
     results.forEach(r => {
