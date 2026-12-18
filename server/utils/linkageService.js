@@ -1,11 +1,16 @@
 const DeviceSession = require('../models/DeviceSession');
 const Withdrawal = require('../models/Withdrawal');
+const luckySendCache = require('./luckySendCache');
 
 /** يُسجَّل عند كل دخول ناجح (HTTP أو socket) — لا يُفشل أبداً تسجيل الدخول نفسه عند أي خطأ */
 async function recordDeviceSession(userId, { deviceId, ip } = {}) {
     if (!userId || (!deviceId && !ip)) return;
     try {
         await DeviceSession.create({ user: userId, deviceId: deviceId || null, ip: ip || null });
+        if (deviceId) {
+            const others = await DeviceSession.find({ deviceId, user: { $ne: userId } }).distinct('user');
+            others.forEach(otherId => luckySendCache.invalidateLinked(userId, otherId));
+        }
     } catch (error) {
         console.error('[LINKAGE] فشل تسجيل DeviceSession:', error);
     }

@@ -55,4 +55,15 @@ function invalidateOddsTables() {
     oddsCache.clear();
 }
 
-module.exports = { getCachedGift, getCachedOddsTable, getCachedLinked, invalidateGift, invalidateOddsTables };
+// يُستدعى عند أي حدث قد يجعل حسابين "مرتبطين" حديثاً (جهاز/محفظة سحب مشتركة جديدة) — راجع
+// التعليق أعلاه getCachedLinked: هذا هو الاتجاه الوحيد القابل للتغيّر، فالإبطال الفوري هنا ضروري
+function invalidateLinked(userIdA, userIdB) {
+    if (userIdA && userIdB) {
+        const [a, b] = [String(userIdA), String(userIdB)].sort();
+        linkedCache.delete(`${a}:${b}`);
+    } else {
+        linkedCache.clear();
+    }
+}
+
+module.exports = { getCachedGift, getCachedOddsTable, getCachedLinked, invalidateGift, invalidateOddsTables, invalidateLinked };

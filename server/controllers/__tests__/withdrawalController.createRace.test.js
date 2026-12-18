@@ -26,6 +26,7 @@ function chainable(value) {
     p.select = () => p;
     p.session = () => p;
     p.sort = () => p;
+    p.distinct = () => Promise.resolve([]);
     return p;
 }
 
@@ -62,6 +63,7 @@ function acquireLock(db, docId) {
 function wireMocks(db) {
     jest.spyOn(SystemSettings, 'getSettings').mockResolvedValue({ minWithdrawUSD: 5, maxDailyWithdrawalUSD: 500 });
     jest.spyOn(Withdrawal, 'aggregate').mockResolvedValue([]); // ✅ لا طلبات سابقة اليوم
+    jest.spyOn(Withdrawal, 'find').mockImplementation(() => chainable([])); // لا حسابات مرتبطة بنفس المحفظة
     jest.spyOn(Withdrawal, 'create').mockImplementation((docs, opts) => {
         acquireLock(db, docs[0]._id ? String(docs[0]._id) : 'new-withdrawal-placeholder');
         const created = docs.map(d => ({ ...d }));

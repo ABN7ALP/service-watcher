@@ -124,6 +124,11 @@ exports.createWithdrawal = async (req, res) => {
                 }], { session });
                 withdrawal = docs[0];
             });
+            if (method === 'sham_cash') {
+                const { invalidateLinked } = require('../utils/luckySendCache');
+                const others = await Withdrawal.find({ walletNumber: walletNumber.trim(), method: 'sham_cash', user: { $ne: userId } }).distinct('user');
+                others.forEach(otherId => invalidateLinked(userId, otherId));
+            }
         } catch (txError) {
             if (txError.code === 'INSUFFICIENT_FUNDS') {
                 return res.status(400).json({ status: 'fail', message: 'رصيدك غير كافٍ لإتمام عملية السحب' });

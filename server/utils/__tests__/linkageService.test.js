@@ -7,12 +7,14 @@
 
 const DeviceSession = require('../../models/DeviceSession');
 const Withdrawal = require('../../models/Withdrawal');
-const { areLinked } = require('../linkageService');
+const luckySendCache = require('../luckySendCache');
+const { areLinked, recordDeviceSession } = require('../linkageService');
 
 function lean(rows) {
     const p = Promise.resolve(rows);
     p.select = () => p;
     p.lean = () => p;
+    p.distinct = () => Promise.resolve(rows);
     return p;
 }
 
@@ -58,5 +60,29 @@ describe('linkageService.areLinked', () => {
 
     test('نفس المستخدم مع نفسه → false دوماً (استدعاء غير منطقي يُرفَض بأمان)', async () => {
         expect(await areLinked('a', 'a')).toBe(false);
+    });
+});
+
+describe('linkageService.recordDeviceSession — إبطال ذاكرة الارتباط المؤقتة', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    test('جهاز جديد مشترك مع مستخدم آخر → invalidateLinked لهذا الزوج', async () => {
+        jest.spyOn(DeviceSession, 'create').mockResolvedValue({});
+        jest.spyOn(DeviceSession, 'find').mockImplementation(() => lean(['otherUserId']));
+        const spy = jest.spyOn(luckySendCache, 'invalidateLinked').mockImplementation(() => {});
+
+        await recordDeviceSession('userId', { deviceId: 'dev1' });
+
+        expect(spy).toHaveBeenCalledWith('userId', 'otherUserId');
+    });
+
+    test('لا يُبطِل شيئاً إن لم يشارك الجهاز أحد آخر', async () => {
+        jest.spyOn(DeviceSession, 'create').mockResolvedValue({});
+        jest.spyOn(DeviceSession, 'find').mockImplementation(() => lean([]));
+        const spy = jest.spyOn(luckySendCache, 'invalidateLinked').mockImplementation(() => {});
+
+        await recordDeviceSession('userId', { deviceId: 'dev1' });
+
+        expect(spy).not.toHaveBeenCalled();
     });
 });
