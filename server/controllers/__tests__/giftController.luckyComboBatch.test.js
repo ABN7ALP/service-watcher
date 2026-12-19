@@ -238,6 +238,40 @@ describe('settleGiftComboClaim — دفعة هدايا الحظ (lucky.tier)', (
         expect(db.seeds.get(String(sender._id)).nonce).toBe(5); // ✅ نطاق nonce واحد محجوز مقدَّماً لا 5 كتابات منفصلة
     });
 
+    // 🛡️ v2 (ضغطة واحدة بكمية Q = سحبة واحدة فقط، لا Q سحبة مستقلة): هذا هو الاختبار الذي كان
+    // يجب أن يفشل قبل إصلاح tapOnce/settleLuckyComboClaimInner — taps=2 (ضغطتان فعليتان)
+    // بـquantity=66 يجب أن ينتج سحبتين فقط (لا 132)، كل سحبة بسعر unitPrice×66 بالضبط
+    test('v2: ضغطة بكمية quantity=66 = سحبة واحدة فقط لكل ضغطة (لا 66 سحبة)، win = multiplier×price×qty', async () => {
+        const db = makeDb();
+        const sender = seedUser(db, { walletCoinsPaid: 100000 });
+        const recipient = seedUser(db, {});
+        const gift = seedGift(db, { price: 10 });
+        wireMocks(db);
+        jest.spyOn(provablyFair, 'pickMultiplier').mockReturnValueOnce(10).mockReturnValueOnce(0);
+
+        const outcome = await settleGiftComboClaim({
+            key: `${sender._id}:lucky-qty66:1`, senderId: sender._id, comboId: 'lucky-qty66', seq: 1,
+            giftId: gift._id, taps: 2, quantity: 66, recipientIds: [recipient._id], roomId: null
+        });
+
+        // ✅ taps=2 ضغطتان فعليتان → سحبتان بالضبط (nonce +2)، لا 132 (2×66)
+        expect(provablyFair.pickMultiplier).toHaveBeenCalledTimes(2);
+        expect(outcome.processedQty).toBe(2);
+        expect(db.luckyLogs).toHaveLength(2);
+        expect(db.seeds.get(String(sender._id)).nonce).toBe(2);
+        // ✅ كل سجلّ: price = unitPrice×qty (10×66=660)، qty=66، win = multiplier×price
+        for (const log of db.luckyLogs) {
+            expect(log.price).toBe(660);
+            expect(log.qty).toBe(66);
+        }
+        expect(db.luckyLogs[0].winAmount).toBe(660 * 10); // أول ضغطة: مضاعف ×10 → ربح 6600 بـcoins_lucky
+        expect(db.luckyLogs[1].winAmount).toBe(0); // ثاني ضغطة: مضاعف ×0
+        // ✅ الضغطة الأولى تُدفَع من coins_paid (660)، الثانية تُدفَع بالكامل من ربح الأولى
+        // بـcoins_lucky (660 من 6600) — لا 66 سحبة بسعر 10 لكل منها كالسابق
+        expect(sender.walletCoinsPaid).toBe(100000 - 660);
+        expect(sender.walletCoinsLucky).toBe(660 * 10 - 660);
+    });
+
     test('ربح حقيقي متدرّج عبر الدفعة: كل وحدة نتيجتها الخاصة، الربح الكلي يُضاف لـcoins_lucky لا أكثر ولا أقل', async () => {
         const db = makeDb();
         const sender = seedUser(db, { walletCoinsPaid: 1000 });

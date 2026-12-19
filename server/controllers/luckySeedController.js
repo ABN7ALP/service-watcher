@@ -76,7 +76,7 @@ exports.getMyDraws = async (req, res) => {
         const limit = 50;
         const logs = await LuckyGiftLog.find({ sender: req.user.id })
             .sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit)
-            .select('tier price drawnMultiplier winAmount tableVersion serverSeedHash clientSeed nonce roll batchId createdAt');
+            .select('tier price qty drawnMultiplier winAmount tableVersion serverSeedHash clientSeed nonce roll batchId createdAt');
         res.json({ status: 'success', data: logs });
     } catch (error) {
         console.error('[LUCKY SEED] getMyDraws error:', error);

@@ -201,15 +201,16 @@
                     </div>
                     <h4>آخر سحوباتك</h4>
                     ${!draws.length ? '<p class="lucky-gift-rules-note">لا توجد سحوبات بعد</p>' : `
-                    <table class="lucky-gift-rules-table"><thead><tr><th>المضاعف</th><th>الربح</th><th>الوقت</th><th></th></tr></thead><tbody>
+                    <table class="lucky-gift-rules-table"><thead><tr><th>الكمية</th><th>المضاعف</th><th>الربح</th><th>الوقت</th><th></th></tr></thead><tbody>
                         ${draws.map(d => `
                             <tr>
+                                <td dir="ltr">×${(d.qty || 1).toLocaleString('en-US')}</td>
                                 <td dir="ltr">×${d.drawnMultiplier}</td>
                                 <td>${(d.winAmount || 0).toLocaleString('en-US')}</td>
                                 <td>${new Date(d.createdAt).toLocaleString('ar-SA')}</td>
                                 <td><button type="button" class="lucky-gift-rules-verify-btn" data-verify-log="${d._id}">تحقّق</button></td>
                             </tr>
-                            <tr class="lucky-gift-verify-result-row" data-verify-row-for="${d._id}" style="display:none;"><td colspan="4"></td></tr>
+                            <tr class="lucky-gift-verify-result-row" data-verify-row-for="${d._id}" style="display:none;"><td colspan="5"></td></tr>
                         `).join('')}
                     </tbody></table>`}
                 `;

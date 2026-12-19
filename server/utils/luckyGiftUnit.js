@@ -23,14 +23,16 @@ function computeAge(birthDate) {
  * سجلّ LuckyGiftLog، وحصص المضيف/الوكالة وربح الحظ. كل شيء عبر walletService.post ضمن
  * session المستدعي فقط — لا معاملة خاصة بها هنا.
  */
-async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, oddsTable, price, linked, session, gift, roomId, batchId }) {
+async function applyLuckyUnit({ senderId, receiverId, roomOwnerId, tier, oddsTable, price, qty, linked, session, gift, roomId, batchId }) {
     const LuckyGiftLog = require('../models/LuckyGiftLog');
 
+    // ✅ v2 (ضغطة واحدة = سحبة واحدة): price هنا هو الكلي المُراهَن به فعلاً (سعر الوحدة × qty)
+    // — المستدعي هو من يضرب السعر بـqty قبل الوصول هنا (راجع luckyGiftController.sendLuckyGift)
     const { fromBonus, fromLucky, fromPaid } = await walletService.computeCoinSpendSplit(senderId, price, session);
     const drawResult = await drawAndReserveWin({ tier, oddsTable, price, userId: senderId, session });
 
     const created = await LuckyGiftLog.create([{
-        sender: senderId, receiver: receiverId, gift: gift._id, tier, price,
+        sender: senderId, receiver: receiverId, gift: gift._id, tier, price, qty: qty || 1,
         drawnMultiplier: drawResult.multiplier, paidMultiplier: drawResult.multiplier,
         winAmount: drawResult.winAmount, room: roomId || null,
         tableVersion: drawResult.tableVersion, serverSeedHash: drawResult.serverSeedHash,

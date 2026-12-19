@@ -3088,7 +3088,7 @@ socket.on('refreshBlockData', async () => {
                     if (DEBUG_GIFTS) recordGiftAckTiming(Number(process.hrtime.bigint() - t0) / 1e6);
                     setImmediate(() => {
                         runLuckyComboSideEffects({
-                            io, prepared: outcome.prepared, balanceAfter: outcome.balanceAfter, results: outcome.results, comboId,
+                            io, prepared: outcome.prepared, balanceAfter: outcome.balanceAfter, results: outcome.results, comboId, qty: outcome.qty,
                             totalHostShare: outcome.totalHostShare, totalHostBeansW: outcome.totalHostBeansW, totalHostBeansP: outcome.totalHostBeansP
                         }).catch(sideEffectError => {
                             console.error('[LUCKY COMBO] side effects failed (ack already sent, deduct already committed):', sideEffectError);

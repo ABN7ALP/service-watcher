@@ -18947,7 +18947,7 @@ function startLuckyComboSession(ctx) {
     // الملف) — لا نداء شبكي منتظر لكل ضغطة بعد الآن، دفعة واحدة معلّقة بأي لحظة والضغطات
     // المتراكمة أثناء انتظار ردّها تُرسَل كدفعة تالية فوراً فور وصوله
     const comboSender = createComboSender({
-        buildPayload: () => ({ giftId: gift.id, recipientIds: [receiverId], roomId: roomId === 'main' ? undefined : roomId }),
+        buildPayload: () => ({ giftId: gift.id, recipientIds: [receiverId], roomId: roomId === 'main' ? undefined : roomId, quantity: qty }),
         onBalance: (balance, res, cost, taps) => {
             const syncedUser = JSON.parse(localStorage.getItem('user')) || {};
             syncedUser.coins = balance;
@@ -18967,19 +18967,22 @@ function startLuckyComboSession(ctx) {
             // لم يعد يُرجع RESERVE_TOO_LOW أصلاً لهذا المسار (راجع settleLuckyComboClaimInner —
             // الصندوق يُموَّل تلقائياً ولا يوقف مستخدماً أبداً)، لكن هذا الفحص يبقى كحارس صريح
             // كي لا يُفتَح شيت "الرصيد" مجدداً لسبب غير متعلّق بالرصيد لو أُضيف سبب توقّف آخر لاحقاً
-            const shortfall = (res && res.stopReason === 'INSUFFICIENT_FUNDS' && typeof res.qtyRequested === 'number' && typeof res.processedQty === 'number')
+            // 🐛 v2: taps بردّ السيرفر الآن هو عدد الضغطات الفعلية (سحبات مستقلة) بهذي الدفعة، لا
+            // عدد الوحدات — كل ضغطة تساوي qty وحدة بالعرض (count/pendingUnits)، فالتصحيح هنا يضرب
+            // بـqty كي يطابق ما أُضيف فعلياً بـtapOnce أعلاه (count += qty لكل ضغطة واحدة)
+            const shortfallTaps = (res && res.stopReason === 'INSUFFICIENT_FUNDS' && typeof res.qtyRequested === 'number' && typeof res.processedQty === 'number')
                 ? Math.max(0, res.qtyRequested - res.processedQty) : 0;
-            if (shortfall > 0) {
-                count = Math.max(0, count - shortfall);
+            if (shortfallTaps > 0) {
+                count = Math.max(0, count - shortfallTaps * qty);
                 if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
                 stopHold();
                 insufficientPause = true;
-                openGiftLowBalanceSheet(Math.max(0, unitPrice * shortfall - (syncedUser.coins || 0)), () => {
+                openGiftLowBalanceSheet(Math.max(0, unitPrice * qty * shortfallTaps - (syncedUser.coins || 0)), () => {
                     insufficientPause = false;
                     comboTimer = performance.now();
                 });
             }
-            pendingUnits = Math.max(0, pendingUnits - (taps || 0));
+            pendingUnits = Math.max(0, pendingUnits - (taps || 0) * qty);
             gfxBumpSideBanner(count, pendingUnits);
         },
         onFail: (cost, code, message, taps) => {
@@ -18994,10 +18997,10 @@ function startLuckyComboSession(ctx) {
             // عدد الهدايا المُؤكَّدة فعلياً بالخادم. taps هنا هو بالضبط عدد الوحدات بهذي
             // الدفعة الفاشلة (راجع توقيع settle() بـcreateComboSender أعلى الملف)
             if (taps) {
-                count = Math.max(0, count - taps);
+                count = Math.max(0, count - taps * qty); // ✅ v2: taps = عدد الضغطات، كل ضغطة = qty وحدة بالعرض
                 if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
             }
-            pendingUnits = Math.max(0, pendingUnits - (taps || 0));
+            pendingUnits = Math.max(0, pendingUnits - (taps || 0) * qty);
             gfxBumpSideBanner(count, pendingUnits);
             // 🐛 إصلاح (تدقيق هدايا الحظ، بند 5): كانت تُظهر دوماً نفس الرسالة العامة بصرف النظر
             // عن سبب الرفض الحقيقي — السيرفر يُرجع رسالة عربية واضحة لكل سبب (AGE_GATE،
@@ -19007,9 +19010,10 @@ function startLuckyComboSession(ctx) {
         }
     });
 
-    // ✅ طلب صريح: ضغطة واحدة بكمية qty مختارة = qty سحبة RNG مستقلة دفعة واحدة — لا مفهوم
-    // "كمية" على السيرفر لهدايا الحظ أصلاً (راجع تعليق prepareLuckyComboSend)، فكل سحبة
-    // تُرسَل كوحدة taps منفصلة بنفس الدفعة الشبكية (comboSender.tap مرة لكل سحبة)
+    // ✅ v2 (هدايا الحظ — سحبة واحدة لكل ضغطة): ضغطة واحدة بكمية qty مختارة = سحبة RNG واحدة
+    // فقط، بسعر unitPrice×qty (لا qty سحبة مستقلة كالسابق — راجع settleLuckyComboClaimInner/
+    // prepared.price×qty بـgiftController.js). comboSender.tap() مرة واحدة فقط لكل ضغطة فعلية،
+    // qty يُرسَل بالـpayload (buildPayload أعلاه) ليضربه السيرفر بسعر الوحدة لنفس السحبة
     function tapOnce() {
         if (ended || insufficientPause) return;
         const totalCost = unitPrice * qty;
@@ -19029,7 +19033,7 @@ function startLuckyComboSession(ctx) {
         localStorage.setItem('user', JSON.stringify(localUser));
         setHeaderCoinsSilent(localUser.coins);
         pillTap(totalCost);
-        for (let i = 0; i < qty; i++) comboSender.tap(unitPrice);
+        comboSender.tap(totalCost); // ✅ v2: ضغطة فعلية واحدة = tap() واحدة = سحبة واحدة بسعر totalCost
         count += qty;
         pendingUnits += qty;
         if (cnEl) cnEl.textContent = '×' + count.toLocaleString('en-US');
