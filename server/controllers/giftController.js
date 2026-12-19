@@ -1426,7 +1426,7 @@ async function settleGiftComboClaimInner({ key, senderId, comboId, seq, giftId, 
     const { getCachedGift } = require('../utils/luckySendCache');
     const earlyGift = await getCachedGift(giftId, (id) => Gift.findById(id).select('lucky isActive price discountedPrice name imageUrl videoUrl category seatEffect videoAlpha videoScale'));
     if (earlyGift && earlyGift.isActive && earlyGift.lucky && earlyGift.lucky.tier) {
-        return settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift: earlyGift, taps, recipientIds, roomId });
+        return settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift: earlyGift, taps, quantity, recipientIds, roomId });
     }
 
     // 🛡️ إصلاح جذري: التحضير (فحص الغرفة/المستلمين/الهدية، حساب التكلفة) قراءات بحتة الآن —
@@ -1567,7 +1567,7 @@ async function prepareLuckyComboSend({ senderId, gift, recipientIds, roomId }) {
 // مُدخَل (الصندوق/البذرة/المحفظة/عدّاد الإنفاق) بداية المعاملة، كل السحوبات والفحوصات بالذاكرة
 // فقط (HMAC خالص، بلا I/O)، ثم عدد كتابات ثابت بصرف النظر عن qty (دين واحد مُجمَّع، تحديث صندوق
 // شرطي واحد، inc واحد لـnonce، insertMany واحد للسجلّات، تحديث واحد لعدّاد الإنفاق)
-async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, recipientIds, roomId }) {
+async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, taps, quantity, recipientIds, roomId }) {
     const GiftComboTx = require('../models/GiftComboTx');
     const LuckyGiftPool = require('../models/LuckyGiftPool');
     const LuckyPlatformLedger = require('../models/LuckyPlatformLedger');
@@ -1581,6 +1581,10 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
     const prepared = await prepareLuckyComboSend({ senderId, gift, recipientIds, roomId });
 
     const qtyRequested = Math.max(1, Math.min(parseInt(taps) || 1, 200));
+    // ✅ v2 (ضغطة واحدة بكمية Q = سحبة واحدة فقط): Q ثابتة طوال الجلسة/الدفعة (شرائح الكمية
+    // بالواجهة، راجع gift-qty-segment بـapp.js — الأقصى ×999) — qtyRequested أعلاه يبقى "عدد
+    // الضغطات الفعلية المُجمَّعة بهذي الدفعة" (كل ضغطة = سحبة مستقلة واحدة بسعر unitPrice×qty)
+    const qty = Math.max(1, Math.min(parseInt(quantity) || 1, 999));
     const dailyLimit = prepared.sender.luckyGiftDailyLimit;
     // ✅ perf/lucky-roundtrips: day فقط لو حدٌّ فعلي مضبوط — بلا ذلك، عدّاد الإنفاق لا يُلمَس إطلاقاً
     const day = (dailyLimit && dailyLimit > 0) ? LuckyDailySpend.todayKey() : null;
@@ -1647,7 +1651,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             // ✅ نفس بوابة enforceDailySpendLimit السابقة بالضبط: رفض الدفعة بأكملها مقدَّماً لو
             // كامل الطلب (qtyRequested×السعر) يتجاوز السقف — لا تعبئة جزئية هنا (بعكس الاحتياطي/
             // الرصيد)، فهذا حارس "قبل الحدوث" صريح بتصميمه الأصلي، لا نقطة توقّف بمنتصف الدفعة
-            if (day && ((state.spendDoc && state.spendDoc.spentCoins) || 0) + (prepared.price * qtyRequested) > dailyLimit) {
+            if (day && ((state.spendDoc && state.spendDoc.spentCoins) || 0) + (prepared.price * qty * qtyRequested) > dailyLimit) {
                 throw Object.assign(
                     new Error(`تجاوزت سقف إنفاقك اليومي على هدايا الحظ (${dailyLimit.toLocaleString('en-US')} كوينز) — عدِّله من إعداداتك إن أردت`),
                     { code: 'DAILY_SPEND_LIMIT' }
@@ -1671,16 +1675,19 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
             // الاحتياطي يُموَّل من حصّة poolPct بكل وحدة + تغطية تلقائية من دفتر أستاذ المنصّة عند
             // التسوية بعد الحلقة (راجع كتلة ضبط الصندوق أسفل). السبب الوحيد المتبقي للتوقّف
             // منتصف الدفعة هو نفاد رصيد المستخدم الحقيقي (INSUFFICIENT_FUNDS)
+            // ✅ v2 (ضغطة واحدة بكمية qty = سحبة واحدة): unitPrice هنا هو كامل المُراهَن به لهذي
+            // الضغطة (سعر الهدية × qty) — سحبة RNG واحدة فقط لكل تكرار بالحلقة (لا qty سحبة)
+            const unitPrice = prepared.price * qty;
             for (let i = 0; i < qtyRequested; i++) {
-                if (bonus + lucky + paid < prepared.price) { stopReason = 'INSUFFICIENT_FUNDS'; break; }
+                if (bonus + lucky + paid < unitPrice) { stopReason = 'INSUFFICIENT_FUNDS'; break; }
 
-                const fromBonus = Math.min(bonus, prepared.price);
-                const fromLucky = Math.min(lucky, prepared.price - fromBonus);
-                const fromPaid = prepared.price - fromBonus - fromLucky;
+                const fromBonus = Math.min(bonus, unitPrice);
+                const fromLucky = Math.min(lucky, unitPrice - fromBonus);
+                const fromPaid = unitPrice - fromBonus - fromLucky;
 
                 const roll = provablyFair.rollPpm(seedState.serverSeed, seedState.clientSeed, nonce, 'lucky');
                 const multiplier = provablyFair.pickMultiplier(prepared.oddsTable.odds, roll);
-                const win = prepared.price * multiplier;
+                const win = unitPrice * multiplier;
 
                 bonus -= fromBonus; lucky -= fromLucky; paid -= fromPaid;
                 lucky += win;
@@ -1704,7 +1711,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 // ✅ حصّة الغرفة الاسمية (roomPct) تُدفَع فعلياً فقط لو هناك مالك غرفة طرف ثالث؛
                 // بخلاف ذلك (لا غرفة/المُرسِل أو المستلم هو المالك) لا أحد يستحقّها فتذهب لإيراد
                 // المنصّة بدل أن تضيع بلا أي قيد (كانت تضيع فعلياً قبل هذا الإصلاح)
-                const roomShareNominalUnit = Math.round(prepared.price * prepared.oddsTable.roomPct);
+                const roomShareNominalUnit = Math.round(unitPrice * prepared.oddsTable.roomPct);
                 let paidRoomShareUnit = 0;
                 if (prepared.roomOwnerId) {
                     const roomW = Math.round((fromLucky + fromPaid) * prepared.oddsTable.roomPct);
@@ -1716,13 +1723,13 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                 // ✅ حصّة الصندوق تُموَّل فعلياً الآن من كل وحدة مُرسَلة (poolPct) — لا نسبة نظرية
                 // فقط كما كانت؛ حصّة المنصّة = الباقي بالضبط (لا تسرّب/فائض تقريب — راجع distributeExact
                 // لنفس الفلسفة بمكان آخر بالملف)
-                const poolShareUnit = Math.round(prepared.price * prepared.oddsTable.poolPct);
-                const platformShareUnit = prepared.price - hostShareUnit - poolShareUnit - paidRoomShareUnit;
+                const poolShareUnit = Math.round(unitPrice * prepared.oddsTable.poolPct);
+                const platformShareUnit = unitPrice - hostShareUnit - poolShareUnit - paidRoomShareUnit;
                 totalPoolShare += poolShareUnit;
                 totalPlatformShare += platformShareUnit;
 
                 logs.push({
-                    sender: senderId, receiver: prepared.receiverId, gift: prepared.gift._id, tier: prepared.tier, price: prepared.price,
+                    sender: senderId, receiver: prepared.receiverId, gift: prepared.gift._id, tier: prepared.tier, price: unitPrice, qty,
                     drawnMultiplier: multiplier, paidMultiplier: multiplier, winAmount: win, room: prepared.cleanRoomId || null,
                     hostShare: hostShareUnit, platformShare: platformShareUnit,
                     tableVersion: prepared.oddsTable.version, serverSeedHash: seedState.serverSeedHash, clientSeed: seedState.clientSeed,
@@ -1807,7 +1814,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
                     t = Date.now();
                     await LuckyDailySpend.findOneAndUpdate(
                         { user: senderId, day },
-                        { $setOnInsert: { user: senderId, day }, $inc: { spentCoins: processedQty * prepared.price } },
+                        { $setOnInsert: { user: senderId, day }, $inc: { spentCoins: processedQty * unitPrice } },
                         { upsert: true, session }
                     );
                     timings.spendWriteMs = Date.now() - t;
@@ -1855,7 +1862,7 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
     prepared.sender.coins = updatedSenderCoins;
     return {
         duplicate: false, lucky: true, balanceAfter: updatedSenderCoins,
-        processedQty, qtyRequested, results, stopReason, prepared, totalHostShare, totalHostBeansW, totalHostBeansP
+        processedQty, qtyRequested, results, stopReason, prepared, totalHostShare, totalHostBeansW, totalHostBeansP, qty
     };
 }
 
@@ -1865,19 +1872,21 @@ async function settleLuckyComboClaimInner({ key, senderId, comboId, seq, gift, t
 // نتيجة مخزَّنة بلا استدعاء هذي الدالة أصلاً عند أي إعادة محاولة بنفس المفتاح (راجع DUPLICATE_SEQ
 // بالأعلى)، فـaddGiftExperience/awardFanPoints أدناه آمنتان من الازدواج "بحكم البنية" بلا أي
 // حاجة لجدول idempotency إضافي (طلب صريح بند 4: "idempotent by batchId")
-async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results, comboId, totalHostShare, totalHostBeansW, totalHostBeansP }) {
+async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results, comboId, qty, totalHostShare, totalHostBeansW, totalHostBeansP }) {
     const { sender, receiver, receiverId, gift, tier, cleanRoomId, price } = prepared;
     if (sender.socketId && io) {
         io.to(sender.socketId).emit('balanceUpdate', { newBalance: sender.balance, newCoins: balanceAfter });
     }
-    const totalCost = price * results.length; // ✅ السعر الكامل المُنفَق فعلياً هذي الدفعة (processedQty فقط، لا qtyRequested)
+    // ✅ v2: السعر الكامل المُنفَق فعلياً هذي الدفعة = سعر الوحدة × qty × عدد الضغطات المُعالَجة
+    // فعلياً (processedQty فقط، لا qtyRequested) — price هنا سعر الهدية وحدها (راجع prepared.price)
+    const totalCost = price * (qty || 1) * results.length;
     // 🛡️ تدقيق هدايا الحظ (بند 4 — طلب صريح المالك): عدّادات المقعد/⚡ الغرفة/PK/تحدّي المقعد
     // تعكس الآن ما يستحقّه المضيف فعلاً (price×hostPct، نفس الفول المُقيَّدة لمحفظته) لا السعر
     // الكامل كما كانت (ذاك كان يجعل رقم المقعد لا يطابق صفحة الاستبدال الحقيقية إطلاقاً — تدقيق
     // بند B). خبرة المُرسِل ونقاط نادي المعجبين تبقيان على السعر الكامل المُنفَق (أسفل)
     if (cleanRoomId && results.length > 0 && totalHostShare > 0) {
         try {
-            await applyGiftToActiveBattle(io, cleanRoomId, totalHostShare, sender, results.length, results.length);
+            await applyGiftToActiveBattle(io, cleanRoomId, totalHostShare, sender, results.length * (qty || 1), results.length * (qty || 1));
         } catch (battleError) {
             console.error('[PK BATTLE] Failed to apply lucky gift score:', battleError);
         }
@@ -1902,7 +1911,7 @@ async function runLuckyComboSideEffects({ io, prepared, balanceAfter, results, c
         // يكونا يريان بقية المشاهدين إرسال هدية حظ بأي عدد كان. نفس القناة المُستخدَمة بالهدايا
         // العادية بالضبط الآن، بنفس comboId (لا "كمية" لهدايا الحظ، العدد الحقيقي = الوحدات
         // المُعالَجة فعلياً وحدها)
-        if (io) emitGiftSent(io, { roomId: cleanRoomId, sender, receivers: [receiver], gift, qty: results.length, comboKey: comboId });
+        if (io) emitGiftSent(io, { roomId: cleanRoomId, sender, receivers: [receiver], gift, qty: results.length * (qty || 1), comboKey: comboId });
     }
     // 🛡️ تدقيق هدايا الحظ (بند 4): كانتا مُستثناتين بالكامل من مسار هدايا الحظ — خبرة المُرسِل
     // ونقاط نادي المعجبين الآن على كامل السعر المُنفَق فعلياً (totalCost)، بعد الالتزام، أفضل مجهود

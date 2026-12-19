@@ -48,6 +48,9 @@ exports.sendLuckyGift = async (req, res) => {
     try {
         const senderId = req.user.id;
         const { receiverId, giftId, roomId } = req.body;
+        // ✅ v2 (ضغطة واحدة بكمية Q = سحبة واحدة، لا Q سحبة مستقلة): نفس حد الواجهة الأقصى
+        // لشرائح الكمية (×999 — راجع gift-qty-segment بـapp.js)
+        const qty = Math.max(1, Math.min(parseInt(req.body.quantity) || 1, 999));
 
         // ✅ fix/gift-send-batching: نفس السلّة المشتركة لكل مسارات إرسال الهدايا (راجع
         // giftRateLimiter.js) بدل financialLimiter الصارم جداً (12/10 دقائق) الذي كان يحظر أي
@@ -93,7 +96,8 @@ exports.sendLuckyGift = async (req, res) => {
         const oddsTable = await getActiveTable(tier, 'base');
         if (!oddsTable) return res.status(500).json({ status: 'fail', message: 'إعدادات فئة الحظ غير متاحة' });
 
-        const price = gift.discountedPrice || gift.price;
+        const unitPrice = gift.discountedPrice || gift.price;
+        const price = unitPrice * qty; // ✅ v2: السعر الكلي لهذي السحبة الواحدة (المُراهَن + المُدفوع فعلاً)
         const cleanRoomId = (roomId && mongoose.Types.ObjectId.isValid(roomId)) ? roomId : null;
         // ✅ "حصة الغرفة/الوكالة" = مالك الغرفة (VoiceRoom.host) عندما يختلف عن طرفي الهدية —
         // لا مفهوم "وكالة" مالي مستقل بهذا المشروع حالياً (راجع وصف النطاق بالـPR)
@@ -110,7 +114,7 @@ exports.sendLuckyGift = async (req, res) => {
                 await ensureReserveForUnit({ tier, price, oddsTable, session });
                 await enforceDailySpendLimit({ userId: senderId, dailyLimit: sender.luckyGiftDailyLimit, batchCost: price, session });
                 drawResult = await applyLuckyUnit({
-                    senderId, receiverId, roomOwnerId, tier, oddsTable, price, linked, session, gift, roomId: cleanRoomId
+                    senderId, receiverId, roomOwnerId, tier, oddsTable, price, qty, linked, session, gift, roomId: cleanRoomId
                 });
             });
         } catch (txError) {
@@ -135,7 +139,7 @@ exports.sendLuckyGift = async (req, res) => {
             giftId: gift._id, giftName: gift.name, tier,
             senderId, senderUsername: sender.username,
             receiverId, receiverUsername: receiver.username,
-            multiplier: drawResult.paidMultiplier, winAmount: drawResult.winAmount,
+            multiplier: drawResult.paidMultiplier, winAmount: drawResult.winAmount, qty,
             downgraded: drawResult.paidMultiplier !== drawResult.drawnMultiplier,
             roomId: cleanRoomId
         };

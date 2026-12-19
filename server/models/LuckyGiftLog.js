@@ -10,7 +10,8 @@ const luckyGiftLogSchema = new mongoose.Schema({
     receiver: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     gift: { type: mongoose.Schema.Types.ObjectId, ref: 'Gift', required: true },
     tier: { type: String, enum: ['normal', 'medium', 'premium'], required: true },
-    price: { type: Number, required: true },
+    price: { type: Number, required: true }, // ✅ v2: السعر الكلي المُراهَن به لهذي السحبة الواحدة (سعر الوحدة × qty)، لا سعر الوحدة وحده
+    qty: { type: Number, required: true, default: 1, min: 1 }, // ✅ v2 (ضغطة واحدة = سحبة واحدة): qty للعرض فقط — price أعلاه يتضمّنها بالفعل
     drawnMultiplier: { type: Number, required: true },
     paidMultiplier: { type: Number, required: true },
     winAmount: { type: Number, required: true },
