@@ -17035,12 +17035,29 @@ async function showGiftStoreModal(targetUserId, targetUsername) {
 
             showGiftFloatingAnimation(gift.imageUrl, gift.name, 'أنت', quantity, targetUserId);
             comboSender.tap(totalCost);
-            return true;
+            // 🐛 fix/combo-single-tap: الكلفة الفعلية (لا true) كي يقدر setupGiftComboSend على
+            // التراجع عن ضغطة تسارع زائفة واحدة بعينها لو تبيّن لاحقاً أنها ناتجة عن تأخّر
+            // معالجة pointerup فقط (راجع stopHold) — false يبقى يعني فشلاً كما كان تماماً
+            return totalCost;
+        }
+
+        // 🐛 fix/combo-single-tap: يُلغي تحديداً ما فعلته fireOnce لضغطة واحدة لم تُرسَل دفعتها
+        // الشبكية بعد — راجع الشرح الكامل بـsetupGiftComboSend/stopHold
+        function undoFire(cost) {
+            if (!comboSender.untap(cost)) return;
+            const revertUser = JSON.parse(localStorage.getItem('user'));
+            if (revertUser) {
+                revertUser.coins += cost;
+                localStorage.setItem('user', JSON.stringify(revertUser));
+                setHeaderCoinsSilent(revertUser.coins);
+                footer.querySelectorAll('.gift-footer-balance').forEach(el => setCoinTextSilent(el, revertUser.coins));
+                checkLowBalance();
+            }
         }
 
         const { getSelectedGift, getQuantity, deselectAll, registerComboTeardown, checkLowBalance } = wireGiftSelectionAndQty(modal, (gift, quantity, sendBtnEl) => {
             if (sendBtnEl) {
-                const { forceEnd } = setupGiftComboSend(sendBtnEl, fireOnce, deselectAll);
+                const { forceEnd } = setupGiftComboSend(sendBtnEl, fireOnce, deselectAll, undoFire);
                 // ✅ يجب إيقاف محرّك التجميع الشبكي (يُفرِّغ أي دفعة معلّقة فوراً) بالتوازي مع
                 // إيقاف حلقة الكومبو البصرية نفسها عند أي تبديل/إلغاء تحديد — بلا هذا كانت
                 // آخر دفعة جزئية (أقل من 250ms) قد تبقى بانتظار نافذتها رغم تبديل الهدية فعلاً
@@ -18662,6 +18679,32 @@ function startGiftComboSession(ctx) {
         return true;
     }
 
+    // 🐛 fix/combo-single-tap (نفس عطل setupGiftComboSend أعلى الملف تماماً): pointerup متأخّر
+    // (تجميد main thread على جهاز مثقل) يسمح لموقّت أول تسارع (280ms) بإطلاق ضغطة تسارع زائفة
+    // قبل وصول stopHold الحقيقي، رغم أن الضغط الفعلي كان أقصر من 280ms. pointerDownTs من
+    // e.timeStamp الحقيقي (لا وقت تنفيذ الـJS) يكشف هذا بصرف النظر عن ترتيب تنفيذ الموقّتات
+    let pointerDownTs = 0;
+    let hasPointerDown = false;
+    let holdFireCount = 0;
+    const HOLD_FIRST_REPEAT_MS = 280;
+
+    // ✅ يُلغي آخر fireTap من التسارع (لا الضغطة الفورية الأولى أبداً) لم تُرسَل دفعته بعد —
+    // يُعيد الخصم المحلي ويُزيل الضغطة من طابور الإرسال الشبكي عبر comboSender.untap (لا شيء
+    // يحدث لو أُرسِلت فعلاً بالفعل؛ راجع createComboSender/untap)
+    function undoLastFire() {
+        const entry = pendingLog.pop();
+        if (!entry) return;
+        if (!comboSender.untap(entry.cost)) { pendingLog.push(entry); return; }
+        const revertUser = JSON.parse(localStorage.getItem('user'));
+        if (revertUser) {
+            revertUser.coins += entry.cost;
+            localStorage.setItem('user', JSON.stringify(revertUser));
+            setHeaderCoinsSilent(revertUser.coins);
+        }
+        count = Math.max(0, count - entry.units);
+        updateComboDisplay();
+    }
+
     let holdStart = 0;
     function startHold() {
         if (holding) return;
@@ -18670,12 +18713,21 @@ function startGiftComboSession(ctx) {
             if (!holding) return;
             const t = (performance.now() - holdStart) / 2000;
             const rate = 5 + 15 * Math.min(1, t * t); // ✅ طلب صريح: تسارع من 5 إلى 20 ضغطة/ثانية خلال ثانيتين
-            fireTap(initialUnits);
+            if (fireTap(initialUnits)) holdFireCount++;
             holdTimer = setTimeout(loop, 1000 / rate);
         };
-        holdTimer = setTimeout(loop, 280);
+        holdTimer = setTimeout(loop, HOLD_FIRST_REPEAT_MS);
     }
-    function stopHold() { holding = false; clearTimeout(holdTimer); holdTimer = null; cbtn.classList.remove('gfx-press'); releaseCleanup?.(); }
+    // ✅ hasPointerDown لا pointerDownTs نفسها (قد تكون 0 بصدق) — راجع نفس الشرح بـstopHold
+    // بـsetupGiftComboSend. upTs الحقيقي (e.timeStamp لـpointerup/pointercancel) يحدِّد هل
+    // الضغط الفعلي كان أقصر من عتبة أول تسارع رغم وصول ضغطة/ضغطات تسارع زائفة بسبب التأخّر
+    function stopHold(upTs) {
+        holding = false; clearTimeout(holdTimer); holdTimer = null; cbtn.classList.remove('gfx-press'); releaseCleanup?.();
+        if (typeof upTs === 'number' && hasPointerDown && (upTs - pointerDownTs) < HOLD_FIRST_REPEAT_MS) {
+            while (holdFireCount > 0) { holdFireCount--; undoLastFire(); }
+        }
+        holdFireCount = 0;
+    }
 
     // 🐛 إصلاح (نفس السبب الجذري الموثَّق بـsetupGiftComboSend القديمة أعلى الملف): الزر
     // ينكمش بصرياً عند الضغط (.gfx-press{transform:scale(.92)}) — إصبع/مؤشر ثابت قد يجد نفسه
@@ -18690,10 +18742,13 @@ function startGiftComboSession(ctx) {
         cbtn.classList.add('gfx-press');
         activePointerId = e.pointerId;
         try { cbtn.setPointerCapture(e.pointerId); } catch (_) { /* متصفحات قديمة — نتابع بأمان */ }
+        pointerDownTs = e.timeStamp;
+        hasPointerDown = true;
+        holdFireCount = 0;
         fireTap(initialUnits);
         startHold();
         releaseCleanup?.();
-        const onDocRelease = (ev) => { if (ev.pointerId !== activePointerId) return; stopHold(); };
+        const onDocRelease = (ev) => { if (ev.pointerId !== activePointerId) return; stopHold(ev.timeStamp); };
         document.addEventListener('pointerup', onDocRelease, true);
         document.addEventListener('pointercancel', onDocRelease, true);
         releaseCleanup = () => {
@@ -18706,8 +18761,8 @@ function startGiftComboSession(ctx) {
     // pointerleave هنا: هذا الحدث غير مضمون بالالتقاط (pointer capture) — قد يُطلَق بصرياً
     // بمجرّد خروج المؤشر من حدود الزر (مثلاً بسبب انكماش .gfx-press نفسه) رغم استمرار
     // الضغط فعلياً، فيُنهي الكومبو قبل أوانه. pointerup/pointercancel فقط آمنان مع الالتقاط
-    cbtn.addEventListener('pointerup', stopHold);
-    cbtn.addEventListener('pointercancel', stopHold);
+    cbtn.addEventListener('pointerup', (e) => stopHold(e.timeStamp));
+    cbtn.addEventListener('pointercancel', (e) => stopHold(e.timeStamp));
 
     // ---------- ack السيرفر (مُفوَّض من comboSender المشترك — راجع setFxDelegate) ----------
     setFxDelegate({
@@ -19975,7 +20030,18 @@ function createComboSender({ buildPayload, onBalance, onFail }) {
         scheduleFlush(true);
     }
 
-    return { tap, end };
+    // 🐛 fix/combo-single-tap: يُلغي آخر tap() لم تُرسَل دفعته بعد (لا يزال ضمن pendingTaps
+    // المُجمَّعة محلياً) — يُستخدَم فقط لتصحيح ضغطة تسارع زائفة ناتجة عن تأخّر معالجة pointerup
+    // على جهاز مثقل (راجع setupGiftComboSend/stopHold). يفشل بأمان (false) لو الدفعة أُرسِلت
+    // فعلاً — لا سبيل لاستردادها عندئذٍ، والمُستدعي لا يُسقط الخصم المتفائل حينها
+    function untap(cost) {
+        if (pendingTaps <= 0) return false;
+        pendingTaps--;
+        pendingCost = Math.max(0, pendingCost - cost);
+        return true;
+    }
+
+    return { tap, end, untap };
 }
 
 // ✅ آلية الإرسال النهائية بأسلوب Bigo Live — مراجعة مباشرة مني للفيديو والصور المُرفقة (لا
@@ -19989,7 +20055,7 @@ function createComboSender({ buildPayload, onBalance, onFail }) {
 //   بدل إطار ثابت، يفرغ تدريجياً مع اقتراب نهاية الكومبو
 // • الشارة أعلى الدائرة أصبحت "مهمة" تصاعدية حقيقية: n/هدف (9 ثم 12 ثم 22 ثم 36 ثم كل مرة
 //   +14) تزيد بكل إرسال، وتتحوّل لـ"Good" لحظة الوصول للهدف قبل أن يبدأ هدف جديد أكبر
-function setupGiftComboSend(btn, fireOnce, onComboEnd) {
+function setupGiftComboSend(btn, fireOnce, onComboEnd, undoFire) {
     if (!btn) return;
     const COMBO_START = 30;
     const TICK_MS = 92; // ✅ 30 عدّة خلال ~2.76 ثانية — يطابق إيقاع المرجع المُقاس (~11/ثانية)
@@ -20083,22 +20149,35 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
         clearInterval(tickTimer);
         tickTimer = setInterval(tick, TICK_MS);
 
-        fireOnce().then(ok => {
-            if (ok === false) endCombo();
+        return fireOnce().then(cost => {
+            if (cost === false) endCombo();
+            return cost;
         });
     }
 
     let holdActive = false;
     let holdTimeout = null;
     let holdIntervalMs = 260;
+    const HOLD_START_MS = 260;
     const HOLD_MIN_INTERVAL = 140;
     const HOLD_ACCEL_FACTOR = 0.9;
+
+    // 🐛 fix/combo-single-tap (المالك — press ≥260ms أو pointerup متأخّر على جهاز مثقل يُرسل
+    // هديتين لنقرة واحدة): pointerDownTs حقيقي من e.timeStamp (طابع المتصفح للحدث الفعلي، لا
+    // وقت تنفيذ الـJS) — لا يتأثر بتأخّر معالجة الحدث نفسه بسبب انشغال الـmain thread، بعكس
+    // "هل الموقّت أطلق قبل stopHold أم لا" الذي كان يحدِّد النتيجة سابقاً. holdFireCosts تجمع
+    // كلفة كل ضغطة تسارع (لا الضغطة الفورية الأولى) منذ آخر pointerdown فقط
+    let pointerDownTs = 0;
+    let hasPointerDown = false;
+    let holdFireCosts = [];
 
     function scheduleHoldNext() {
         if (!holdActive) return;
         holdTimeout = setTimeout(() => {
             if (!holdActive) return;
-            fireOnceAndReset();
+            fireOnceAndReset().then(cost => {
+                if (typeof cost === 'number') holdFireCosts.push(cost);
+            });
             holdIntervalMs = Math.max(HOLD_MIN_INTERVAL, Math.round(holdIntervalMs * HOLD_ACCEL_FACTOR));
             scheduleHoldNext();
         }, holdIntervalMs);
@@ -20107,7 +20186,7 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
     function startHold() {
         if (holdActive) return;
         holdActive = true;
-        holdIntervalMs = 260;
+        holdIntervalMs = HOLD_START_MS;
         scheduleHoldNext();
     }
 
@@ -20115,7 +20194,12 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
     // ✅ تنظيف أي مستمعين على document لم يُحذفوا بعد (مثلاً لو أوقف المؤقّت الآمن الضغط قبل
     // وصول أي حدث تحرّر فعلي) — يمنع تراكم مستمعين يتيمين على document مع كل ضغطة
     let pendingReleaseCleanup = null;
-    function stopHold() {
+    // 🐛 fix/combo-single-tap: upTs (e.timeStamp الحقيقي لحدث pointerup/pointercancel، لا وقت
+    // تنفيذ معالجه) يُستخدَم لحساب مدة الضغط الفعلية الحقيقية (upTs - pointerDownTs). لو كانت
+    // أقصر من عتبة أول تسارع (260ms) رغم وصول ضغطة/ضغطات تسارع فعلياً (holdFireCosts غير فارغة)
+    // — فتلك الضغطات ناتجة حصراً عن تأخّر الجهاز بمعالجة pointerup، لا نية مستخدم حقيقية بالتثبيت
+    // المطوّل — تُلغى جميعاً (خصماً وشبكةً) عبر undoFire قبل أن تصل فعلياً لأي دفعة مُرسَلة فعلياً
+    function stopHold(upTs) {
         holdActive = false;
         clearTimeout(holdTimeout);
         holdTimeout = null;
@@ -20126,6 +20210,12 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
         // (راجع الشرح الكامل عند حارسها بـwireGiftSelectionAndQty/root click listener) — تلك
         // الدالة تتجاهل أي click يقع على هذا الكارد خلال نافذة قصيرة بعد أي تحرير فعلي هنا
         if (card) card.dataset.lastComboRelease = String(Date.now());
+        // ✅ hasPointerDown لا pointerDownTs نفسها (قد تكون 0 بصدق — أول حدث على الصفحة مثلاً) —
+        // فحص truthy على الطابع نفسه كان يتجاهل هذا الفرع بصمت لو صودف timeStamp=0
+        if (typeof upTs === 'number' && hasPointerDown && (upTs - pointerDownTs) < HOLD_START_MS && holdFireCosts.length && undoFire) {
+            holdFireCosts.splice(0).reverse().forEach(undoFire);
+        }
+        holdFireCosts = [];
     }
 
     // 🐛 إصلاح جذري مؤكَّد بتحليل فيديو فعلي أرسله المستخدم (فحص الفيديو إطاراً إطاراً):
@@ -20145,6 +20235,9 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
         e.preventDefault();
         const pointerId = e.pointerId;
         try { btn.setPointerCapture(pointerId); } catch (_) { /* بعض المتصفحات القديمة لا تدعمها — المتابعة بأمان */ }
+        pointerDownTs = e.timeStamp;
+        hasPointerDown = true;
+        holdFireCosts = [];
         fireOnceAndReset();
         startHold();
         clearTimeout(holdSafetyTimer);
@@ -20154,7 +20247,7 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
         pendingReleaseCleanup?.();
         const releaseOnDocument = (ev) => {
             if (ev.pointerId !== pointerId) return;
-            stopHold();
+            stopHold(ev.timeStamp);
         };
         document.addEventListener('pointerup', releaseOnDocument, true);
         document.addEventListener('pointercancel', releaseOnDocument, true);
@@ -20164,9 +20257,11 @@ function setupGiftComboSend(btn, fireOnce, onComboEnd) {
             pendingReleaseCleanup = null;
         };
     });
-    // ✅ تبقى كطبقة دفاع إضافية — لا ضرر من استدعاء stopHold أكثر من مرة
-    btn.addEventListener('pointerup', stopHold);
-    btn.addEventListener('pointercancel', stopHold);
+    // ✅ تبقى كطبقة دفاع إضافية — لا ضرر من استدعاء stopHold أكثر من مرة. pointerleave/
+    // lostpointercapture عمداً بلا طابع زمني (stopHold() بلا وسيط) — غير موثوقين لتحديد لحظة
+    // تحرّر فعلية (راجع الشرح أسفل)، فلا يُستخدَمان أبداً لقرار التراجع المالي
+    btn.addEventListener('pointerup', (e) => stopHold(e.timeStamp));
+    btn.addEventListener('pointercancel', (e) => stopHold(e.timeStamp));
     btn.addEventListener('pointerleave', stopHold);
     btn.addEventListener('lostpointercapture', stopHold);
 
